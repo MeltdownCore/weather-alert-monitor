@@ -5,7 +5,7 @@ sends Windows notifications when dangerous conditions are coming.
 
 No account. No API key. No payment. No tracking.
 
-[**Download the latest release**](../../releases/latest)
+[**Download the latest release**](https://github.com/MeltdownCore/weather-alert-monitor/releases/latest)
 
 ![Dashboard](docs/screenshots/dashboard.png)
 
@@ -221,3 +221,5 @@ another PC, or reset the app.
 
 Free to use, copy and share. Weather data belongs to the providers listed above
 and keeps their terms.
+
+Source code: [github.com/MeltdownCore/weather-alert-monitor](https://github.com/MeltdownCore/weather-alert-monitor)

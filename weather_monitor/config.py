@@ -11,7 +11,7 @@ VERSION = "1.2.0"
 BUILD_DATE = "2026-12-13"
 
 # Public GitHub repository. The updater reads the latest release from here.
-GITHUB_OWNER = ""
+GITHUB_OWNER = "MeltdownCore"
 GITHUB_REPO = "weather-alert-monitor"
 GITHUB_URL = f"https://github.com/{GITHUB_OWNER}/{GITHUB_REPO}" if GITHUB_OWNER else ""
 
