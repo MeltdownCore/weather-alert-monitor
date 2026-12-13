@@ -16,7 +16,7 @@ from .sounds import player as sound_player, probe_duration, resolve_sound
 from .store import JsonCache, Settings, append_history
 from .ui import paint
 from .ui.anim import Anim
-from .ui.icons import draw_icon
+from .ui.icons import draw_icon, set_window_icon
 from .ui.overlay import AlertToast
 from .ui.scene import Spinner
 from .ui.widgets import Chip, IconButton
@@ -175,7 +175,9 @@ class RefreshRing(tk.Canvas):
 
 class WeatherApp(tk.Tk):
     def __init__(self, settings_path: Path | None = None, demo: bool = False):
+        toasts.set_process_aumid()
         super().__init__()
+        set_window_icon(self)
         self.settings = Settings(settings_path)
         i18n.set_language(self.settings.get("language", "en"))
         theme.set_font_scale(self.settings.get("text_scale", 1.0))

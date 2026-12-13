@@ -79,7 +79,7 @@ def _run_powershell(script: str, timeout: float = 12.0) -> tuple[bool, str]:
 def _exe_path() -> Path | None:
     if getattr(sys, "frozen", False):
         return Path(sys.executable)
-    return None
+    return app_icon_path()
 
 
 def protocol_command() -> str:
@@ -232,10 +232,7 @@ def dpi_aware() -> None:
 
 
 def app_icon_path() -> Path | None:
-    """Extract the icon shipped next to the exe (for toast images)."""
-    base = getattr(sys, "_MEIPASS", None)
-    if base:
-        p = Path(base) / "assets" / "icon.ico"
-        if p.exists():
-            return p
-    return None
+    """Find the icon in the bundle, or next to the source files."""
+    from . import config
+    p = config.resource_path("assets", "icon.ico")
+    return p if p.exists() else None

@@ -320,6 +320,18 @@ def _render(name: str, size: float, color: str, width: float) -> Image.Image:
     return img.resize((final, final), Image.LANCZOS)
 
 
+def set_window_icon(window) -> None:
+    """Give a Tk window the app icon for the title bar, taskbar and Alt-Tab."""
+    try:
+        from .. import config
+        path = config.resource_path("assets", "icon.ico")
+        if path.exists():
+            window.iconbitmap(default=str(path))
+            window.iconbitmap(str(path))
+    except Exception:
+        pass
+
+
 def draw_icon(canvas, name: str, cx: float, cy: float, size: float = 18,
               color: str = "#C3CCE0", width: float = 1.8, tags=()):
     key = (name, round(float(size), 1), str(color).lower(), round(float(width), 1))

@@ -55,6 +55,7 @@ def run_selftest(args) -> int:
         except Exception:
             pass
     settings_path = Path(args.settings) if args.settings else _write_demo_settings()
+    toasts.set_process_aumid()
     app = WeatherApp(settings_path=settings_path, demo=True)
     _apply_icon(app)
     errors = []
@@ -126,6 +127,7 @@ def main() -> int:
             return 0
 
     from weather_monitor.app import WeatherApp
+    toasts.set_process_aumid()
     app = WeatherApp(settings_path=Path(args.settings) if args.settings else None)
     _apply_icon(app)
     if args.page:

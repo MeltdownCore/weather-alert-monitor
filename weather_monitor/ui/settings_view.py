@@ -17,7 +17,7 @@ from .. import api, autostart, config, i18n, sounds, theme, toasts, updater
 from ..store import _merge, clear_history
 from ..utils import mix
 from . import paint
-from .icons import draw_icon
+from .icons import draw_icon, set_window_icon
 from .widgets import (Chip, PillButton, RoundCard, ScrollFrame, Segmented, StyledEntry,
                       Toggle, label)
 
@@ -174,6 +174,7 @@ class CustomThemeDialog(tk.Toplevel):
 
     def __init__(self, app, on_saved):
         super().__init__(app)
+        set_window_icon(self)
         self.app = app
         self.on_saved = on_saved
         self.title("Custom theme")
@@ -290,6 +291,7 @@ class ToneDialog(tk.Toplevel):
 
     def __init__(self, app, on_done):
         super().__init__(app)
+        set_window_icon(self)
         self.app = app
         self.on_done = on_done
         self.title(i18n.t("settings.choose_tone"))

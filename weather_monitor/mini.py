@@ -5,7 +5,7 @@ import tkinter as tk
 
 from . import i18n, theme
 from .ui import paint
-from .ui.icons import draw_icon
+from .ui.icons import draw_icon, set_window_icon
 from .utils import fmt_temp, short_place
 
 
@@ -14,6 +14,7 @@ class MiniWindow(tk.Toplevel):
 
     def __init__(self, app):
         super().__init__(app)
+        set_window_icon(self)
         self.app = app
         self.overrideredirect(True)
         self.configure(bg=theme.BG)

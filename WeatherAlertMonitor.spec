@@ -8,6 +8,8 @@ EXCLUDES = [
     "multiprocessing.pool", "concurrent.futures.process", "sqlite3",
     "xmlrpc", "ftplib", "distutils", "ensurepip", "venv", "turtle",
     "pdb", "profile", "cProfile", "pstats", "trace", "curses",
+    "PIL._avif", "PIL._webp", "PIL._imagingcms", "PIL._imagingmath",
+    "PIL._imagingft",
 ]
 
 a = Analysis(

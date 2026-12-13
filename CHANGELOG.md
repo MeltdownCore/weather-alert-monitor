@@ -3,6 +3,18 @@
 All notable changes to Weather Alert Monitor are listed here.
 The format follows Keep a Changelog, and the version numbers follow Semantic Versioning.
 
+## 1.2.2 - 2026-12-13
+
+### Added
+- The app icon now appears on the taskbar, title bar, Alt-Tab list, settings dialogs and Windows notifications.
+
+### Changed
+- The exe is smaller: 13 MB instead of 18.7 MB. Unused image codecs (AVIF, WebP, colour management and FreeType) are no longer included.
+
+### Fixed
+- The taskbar groups the window under the app id before the window is created, so Windows uses the app icon.
+- The notification icon now works when the app runs from source, not only from the exe.
+
 ## 1.2.1 - 2026-12-13
 
 ### Changed
