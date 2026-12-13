@@ -1,0 +1,213 @@
+"""Forecast page: 24-hour curve and the week ahead in detail."""
+from __future__ import annotations
+
+import tkinter as tk
+
+from .. import i18n, theme
+from ..utils import (clamp, day_name, fmt_speed, fmt_temp, hour_label, mix, speed_unit_label,
+                     temp_unit_label)
+from . import paint
+from .dashboard import temp_color
+from .scene import BarMeter, Sparkline, draw_weather_icon
+from .widgets import Chip, RoundCard, ScrollFrame, label
+
+
+def pressure_text(value):
+    return f"{value:.0f}" if value is not None else "--"
+
+
+class WeekRow(tk.Canvas):
+    def __init__(self, master, height=46, bg=theme.CARD):
+        super().__init__(master, bg=bg, height=height, highlightthickness=0, bd=0)
+        self.h = height
+        self.bg = bg
+        self.data = None
+        self.range = (0, 1)
+        self.hover = False
+        self.bind("<Enter>", lambda e: self._hover(True))
+        self.bind("<Leave>", lambda e: self._hover(False))
+        self.bind("<Configure>", lambda e: self._draw())
+
+    def _hover(self, value):
+        self.hover = value
+        self._draw()
+
+    def set(self, data, week_range):
+        self.data = data
+        self.range = week_range
+        self._draw()
+
+    def _draw(self):
+        self.delete("all")
+        w = self.winfo_width()
+        h = self.h
+        if w < 40 or not self.data:
+            return
+        if self.hover:
+            paint.round_rect(self, 0, 2, w, h - 2, 10, fill=mix(self.bg, theme.CARD_HI, 0.55), outline="")
+        d = self.data
+        self.create_text(8, h / 2, text=d["day"].upper(), anchor="w", font=theme.font(9, "bold"),
+                         fill=theme.ACCENT if d["today"] else theme.TEXT_SOFT)
+        draw_weather_icon(self, theme.condition_kind(d["code"]), 88, h / 2, 22)
+        self.create_text(118, h / 2, text=d["condition"], anchor="w", font=theme.font(9),
+                         fill=theme.TEXT_SOFT)
+        # temperature range bar
+        x0, x1 = w - 400, w - 270
+        lo, hi = self.range
+        span = max(1.0, hi - lo)
+        bx0 = x0 + (d["min"] - lo) / span * (x1 - x0)
+        bx1 = x0 + (d["max"] - lo) / span * (x1 - x0)
+        self.create_line(x0, h / 2, x1, h / 2, fill="#1E2940", width=4, capstyle="round")
+        if bx1 - bx0 < 6:
+            bx1 = bx0 + 6
+        self.create_line(bx0, h / 2, bx1, h / 2, fill=temp_color((d["min"] + d["max"]) / 2),
+                         width=6, capstyle="round")
+        self.create_text(bx0 - 6, h / 2, text=f"{d['min_show']}°", anchor="e",
+                         font=theme.font(8), fill=theme.MUTED)
+        self.create_text(bx1 + 6, h / 2, text=f"{d['max_show']}°", anchor="w",
+                         font=theme.font(9, "bold"), fill=theme.TEXT)
+        # rain and wind
+        self.create_text(w - 130, h / 2, text=f"{d['prob']:.0f}%", anchor="e",
+                         font=theme.font(9), fill=theme.ACCENT)
+        self.create_text(w - 8, h / 2, text=d["wind"], anchor="e", font=theme.font(9),
+                         fill=theme.MUTED)
+
+
+class StatTile(tk.Frame):
+    def __init__(self, master, title, icon, color=theme.ACCENT):
+        super().__init__(master, bg=theme.CARD)
+        self.columnconfigure(0, weight=1)
+        top = tk.Frame(self, bg=theme.CARD)
+        top.grid(row=0, column=0, sticky="ew")
+        self.canvas = tk.Canvas(top, width=16, height=16, bg=theme.CARD, highlightthickness=0, bd=0)
+        self.canvas.pack(side="left")
+        from .icons import draw_icon
+        draw_icon(self.canvas, icon, 8, 8, 13, color, 1.6)
+        label(top, title.upper(), 7, "bold", theme.MUTED, bg=theme.CARD).pack(side="left", padx=4)
+        self.value = label(self, "—", 13, "bold", theme.TEXT, bg=theme.CARD)
+        self.value.grid(row=1, column=0, sticky="w", pady=(2, 0))
+        self.sub = label(self, "", 7, fg=theme.MUTED, bg=theme.CARD)
+        self.sub.grid(row=2, column=0, sticky="w")
+
+
+class ForecastPage(tk.Frame):
+    def __init__(self, master, app):
+        super().__init__(master, bg=theme.BG)
+        self.app = app
+        self.grid_columnconfigure(0, weight=1)
+        self.grid_rowconfigure(0, weight=2, minsize=196)
+        self.grid_rowconfigure(2, weight=5, minsize=300)
+
+        head = tk.Frame(self, bg=theme.BG)
+        head.grid(row=0, column=0, sticky="nsew", pady=(0, 10))
+        head.grid_columnconfigure(0, weight=1)
+        self.chart_card = RoundCard(head, radius=18, pad=16)
+        self.chart_card.grid(row=0, column=0, sticky="nsew")
+        top = tk.Frame(self.chart_card.body, bg=self.chart_card.fill)
+        top.pack(fill="x")
+        label(top, i18n.t("forecast.hours").upper(), 8, "bold", theme.MUTED,
+              bg=self.chart_card.fill).pack(side="left")
+        self.summary = label(top, "", 8, fg=theme.TEXT_SOFT, bg=self.chart_card.fill)
+        self.summary.pack(side="right")
+        self.chart = Sparkline(self.chart_card.body, height=150, bg=self.chart_card.fill)
+        self.chart.pack(fill="both", expand=True, pady=(6, 0))
+
+        stats = tk.Frame(self, bg=theme.BG, height=88)
+        stats.grid(row=1, column=0, sticky="ew", pady=(0, 10))
+        stats.grid_propagate(False)
+        for i in range(4):
+            stats.grid_columnconfigure(i, weight=1, uniform="s")
+        specs = (("s_rain", i18n.t("forecast.rain"), "radar", theme.ACCENT),
+                 ("s_uv", i18n.t("forecast.uv"), "sun", theme.WARN),
+                 ("s_wind", i18n.t("forecast.max_wind"), "wind", "#5FD3C4"),
+                 ("s_sun", i18n.t("forecast.daylight"), "sun", "#FFC857"))
+        for i, (attr, title, icon, color) in enumerate(specs):
+            card = RoundCard(stats, radius=14, pad=12)
+            card.grid(row=0, column=i, sticky="nsew", padx=(0 if i == 0 else 10, 0))
+            tile = StatTile(card.body, title, icon, color)
+            tile.pack(fill="both", expand=True)
+            setattr(self, attr, tile)
+
+        list_card = RoundCard(self, radius=18, pad=14)
+        list_card.grid(row=2, column=0, sticky="nsew")
+        ltop = tk.Frame(list_card.body, bg=list_card.fill)
+        ltop.pack(fill="x")
+        label(ltop, i18n.t("forecast.week").upper(), 8, "bold", theme.MUTED,
+              bg=list_card.fill).pack(side="left")
+        label(ltop, "rain %   max wind", 8, fg=theme.MUTED_DIM, bg=list_card.fill).pack(side="right")
+        self.scroll = ScrollFrame(list_card.body, bg=list_card.fill)
+        self.scroll.pack(fill="both", expand=True, pady=(6, 0))
+        self.rows = []
+        for _ in range(7):
+            row = WeekRow(self.scroll.inner, bg=list_card.fill)
+            row.pack(fill="x", pady=1)
+            self.rows.append(row)
+        self.fill_color = list_card.fill
+
+    def on_show(self):
+        self.refresh_data()
+
+    def on_hide(self):
+        pass
+
+    def on_place_changed(self):
+        self.refresh_data()
+
+    def refresh_data(self):
+        weather = self.app.weather
+        if not weather:
+            return
+        unit = self.app.settings.temp_unit()
+        wind_unit = self.app.settings.wind_unit()
+        daily = weather["daily"]
+        hourly = weather["hourly"]
+        times = (hourly.get("time") or [])[:24]
+        temps = (hourly.get("temp") or [])[:24]
+        precip = (hourly.get("precip") or [])[:24]
+        self.chart.set_data(times, temps, precip)
+        if temps:
+            hi = max(t for t in temps if t is not None)
+            lo = min(t for t in temps if t is not None)
+            total = sum(p for p in precip if p)
+            self.summary.config(text=f"{fmt_temp(lo, unit)}° to {fmt_temp(hi, unit)}° · {total:.1f} mm rain")
+
+        rain = (daily.get("precip_sum") or [0])[0]
+        prob = (daily.get("prob_max") or [0])[0]
+        uv = (daily.get("uv_max") or [0])[0]
+        wind = (daily.get("wind_max") or [0])[0]
+        gust = (daily.get("gust_max") or [0])[0]
+        wind = wind if wind is not None else 0
+        gust = gust if gust is not None else 0
+        try:
+            sunrise = weather["daily"]["sunrise"][0][11:16]
+            sunset = weather["daily"]["sunset"][0][11:16]
+        except (KeyError, IndexError, TypeError):
+            sunrise = sunset = "--:--"
+        self.s_rain.value.config(text=f"{rain:.1f} mm" if rain is not None else "--")
+        self.s_rain.sub.config(text=f"{prob:.0f}% chance" if prob is not None else "—")
+        uv_text, uv_color = theme.uv_label(uv)
+        self.s_uv.value.config(text=f"{uv:.1f}" if uv is not None else "--", fg=uv_color)
+        self.s_uv.sub.config(text=uv_text)
+        self.s_wind.value.config(text=f"{fmt_speed(wind, wind_unit)} {speed_unit_label(wind_unit)}")
+        self.s_wind.sub.config(text=f"gusts {fmt_speed(gust, wind_unit)}")
+        self.s_sun.value.config(text=f"{sunrise} – {sunset}")
+        self.s_sun.sub.config(text="local time")
+
+        week_lo = min((t for t in (daily.get("tmin") or []) if t is not None), default=0)
+        week_hi = max((t for t in (daily.get("tmax") or []) if t is not None), default=1)
+        for i, row in enumerate(self.rows):
+            if i >= len(daily.get("time", [])):
+                row.set(None, (week_lo, week_hi))
+                continue
+            row.set({
+                "day": day_name(daily["time"][i], today=(i == 0)),
+                "today": i == 0,
+                "code": (daily.get("code") or [0])[i],
+                "condition": theme.condition_text((daily.get("code") or [0])[i]),
+                "min": (daily.get("tmin") or [0])[i] or 0,
+                "max": (daily.get("tmax") or [0])[i] or 0,
+                "min_show": fmt_temp((daily.get("tmin") or [0])[i], unit),
+                "max_show": fmt_temp((daily.get("tmax") or [0])[i], unit),
+                "prob": (daily.get("prob_max") or [0])[i] or 0,
+                "wind": f"{fmt_speed((daily.get('wind_max') or [0])[i], wind_unit)} {speed_unit_label(wind_unit)}",
+            }, (week_lo, week_hi))

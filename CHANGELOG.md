@@ -1,0 +1,131 @@
+# Changelog
+
+All notable changes to Weather Alert Monitor are listed here.
+The format follows Keep a Changelog, and the version numbers follow Semantic Versioning.
+
+## 1.2.0 - 2026-12-13
+
+### Added
+- **Notification-area icon.** A tray icon with Open, Refresh, Mini window, Pause, Snooze, Settings and Quit. The tooltip shows the temperature and alert count.
+- **Per-type notification switches.** Choose which alert types can send a notification: tornado, thunderstorm, flood, tsunami, tropical cyclone, high wind, heat, cold, snow, ice, fog, rain, wildfire, dust, UV, air quality and pollen.
+- **Keyboard shortcuts.** Ctrl+1 to Ctrl+7 switch pages, Ctrl+F searches for a place, Ctrl+M toggles the mini window, Ctrl+R or F5 refreshes, Space plays or pauses the radar and Esc closes a toast.
+- **Manual tone picker.** Choose any of the 18 emergency patterns instead of the automatic country tone. Each pattern can be played before you use it.
+- **Mini window.** A small always-on-top card with the temperature, condition, place and alert count. Drag it anywhere; the position is saved.
+- **Multiple places.** Watch up to 8 places at once. The place menu switches the active place; every place is checked for alerts and its name is added to the notification.
+- **Rain start nowcast.** The dashboard says "Rain now" or "Rain in 15 min" from 15-minute precipitation data for the next 2 hours.
+- **Yesterday comparison.** See how much warmer or colder it is than the same hour yesterday.
+- **Health page.** Air quality (European and US AQI, PM2.5, PM10, ozone), pollen (Europe), UV index, visibility, dew point, and sea and surf data (wave height, period, direction and sea temperature) near the coast.
+- **More official alerts.** NOAA Storm Prediction Center Day 1 outlooks for the US, and Environment and Climate Change Canada alerts.
+- **Toast buttons.** Severe notifications have **Open radar** and **Snooze 1 hour** buttons. If Windows does not support toast buttons, a plain notification is sent instead.
+- **Quiet hours and snooze.** Set a quiet range; severe alerts can still pass. Snooze all alerts for one hour from the tray or a toast.
+- **Daily briefing.** One summary toast each day at the time you choose, with high, low, rain and active alerts.
+- **Recent alert history.** The alerts page lists the last alerts with time and place.
+- **Settings export, import and reset.** Move your settings to another PC or start again.
+- **Update check.** The app reads the latest GitHub release once a day and shows a notification when a newer version exists. You can also check from Settings.
+- **Accessibility.** Text sizes of 100%, 125% and 150%, and a high-contrast theme.
+- **Spanish, German and French interface.** Weather feed text stays in the language of the provider.
+
+### Changed
+- Eight themes: Graphite, Slate, Ocean, Ember, Violet, Terminal, Paper and High contrast.
+- The app now shows the place name on each alert in the list and in notifications.
+- The dashboard uses the free 15-minute forecast for the rain-start line, not radar estimates.
+- Settings is split into clear sections: Places, Units, Refresh, Notifications, Alert sounds, Data and privacy, Windows and app.
+- The version is now 1.2.0.
+
+### Fixed
+- A cached weather report is only reused for the place it belongs to, so a new or switched place never shows another place's weather.
+- The tray icon uses 64-bit-safe Windows calls for its window and menu handles.
+- Toast action buttons fall back to a plain notification when the Windows build rejects them.
+- A colour helper used by danger buttons no longer fails.
+
+## 1.1.3 - 2026-12-13
+
+### Changed
+- **United States: the full EAS attention signal.** The US tone is now 8 seconds of the real Emergency Alert System / Wireless Emergency Alerts signal. The 853 Hz and 960 Hz tones sound at the same time, as the standard requires; the 107 Hz beat makes the loud, buzzing sound. Canada uses the same North American signal.
+- The Settings note shows "EAS attention signal (853+960 Hz, 8 s)" in place of "two-tone".
+- Tone files are rebuilt once after this change, so the new US sound replaces the old short one.
+
+## 1.1.2 - 2026-12-13
+
+### Changed
+- **Emergency tones now differ around the world.** There are 15 patterns instead of one shared two-tone:
+  - United States, Canada: EAS two-tone.
+  - Japan: descending chime.
+  - United Kingdom, Ireland: double siren.
+  - Netherlands: fast hi-lo.
+  - Germany, Austria, Switzerland: long siren wail.
+  - France, Belgium, Luxembourg, Monaco: double wail.
+  - Sweden, Norway, Denmark, Finland, Iceland, Baltics: three siren pulses.
+  - Eastern Europe and Central Asia: air-raid siren.
+  - Italy, Spain, Portugal, Greece, Turkey: short two-tone.
+  - China, Korea, Mongolia: four-note rise.
+  - South Asia: long wail and three beeps.
+  - South-East Asia: four-note echo.
+  - Australia, New Zealand: three rising wails.
+  - Pacific islands: rising arpeggio.
+  - Latin America and the Caribbean: fast warble.
+  - Middle East and North Africa: long tone pair.
+  - Africa: low double pulse, then a high note.
+  - Everywhere else: three rising notes.
+- Settings → Alert sounds shows the tone name next to the test button, for example "Tone: DE · long siren wail".
+- Old cached tones are removed and rebuilt automatically.
+
+## 1.1.1 - 2026-12-13
+
+### Fixed
+- **The app now has its own name in Windows notifications.** The app registers its own Windows app id, so the notification header says "Weather Alert Monitor" instead of "Windows PowerShell". If Windows rejects the id, the old method still sends the notification.
+- **Test notifications now play a sound.** The test button in Settings plays your emergency tone, or your own file for Flash Flood, and tells you which one. It also warns you when sound is off.
+- **New volume control** in Settings → Alert sounds (25, 50, 75 or 100%). Changing it plays the tone so you can hear the level.
+- **Sounds play even when the audio driver rejects the media player call.** For `.wav` files the app falls back to the Windows sound player.
+
+## 1.1.0 - 2026-12-13
+
+### Added
+- **Themes.** Seven built-in looks: Graphite, Slate, Ocean, Ember, Violet, Terminal and Paper (light).
+- **Custom theme builder.** Pick your own background, card, accent, text and secondary colours, and choose sharp, soft or round corners. The app rebuilds with the new look at once.
+- **Country emergency tone.** A tornado, tsunami, flash flood, severe storm or cyclone alert now plays the emergency tone of the country you monitor when no custom `.mp3` is set. The United States and Canada use the two-tone attention signal; Japan, the Netherlands, the United Kingdom, Ireland, Australia and New Zealand have their own patterns; other countries use the two-tone signal. You can turn it off or test it in Settings.
+- **Tsunami alerts.** Tsunami is now its own alert type, with the NWS and GDACS feeds, a wave icon and a fourth sound slot.
+
+### Changed
+- **Sharper design.** Card corners are square by default. Icons are drawn at 5x and scaled down, so they are crisp.
+- **Fixed card outlines.** A spline bug could draw a diagonal line across a card, for example over the pressure card. Cards now use plain corners and clean edges.
+- The alert toast has a square shape, a thin border and a clean accent bar.
+- GDACS alerts (floods, cyclones, wildfires, tsunamis) now use your file or the country tone too.
+- Custom colours that are hard to read are adjusted on save, so text stays visible.
+- The welcome wizard has four sound slots and mentions the country tone.
+
+## 1.0.1 - 2026-12-13
+
+### Fixed
+- **GDACS notifications now arrive.** Links with `&` in them broke the Windows toast, so worldwide disaster alerts were shown in the app but never as a notification.
+- **No more frozen data after "Run setup again".** A widget error could stop the update queue for the rest of the session.
+- **Offline start recovers by itself.** The app retries every minute and shows the error on the dashboard instead of loading forever.
+- **Hurricanes are no longer labelled as floods** when the text mentions coastal flooding.
+- **Custom sounds are checked before they are saved.** Windows must be able to play the file, and only `.mp3` and `.wav` are accepted.
+- **Skip setup no longer picks London for you.** The app opens Settings and asks for a real place.
+- Toast messages are sent in the background, so a slow PowerShell start cannot freeze the window.
+
+## 1.0.0 - 2026-12-13
+
+### Added
+- **First-run setup wizard.** Pick a place, units, refresh time, alert sounds and notifications.
+- **Worldwide weather** from Open-Meteo. Any town on Earth works, with automatic time zone.
+- **Current conditions:** temperature, feels-like temperature, humidity, wind speed and direction, wind gusts, pressure, cloud cover, UV index and visibility.
+- **Animated rain radar** with the last two hours of RainViewer frames and a 30-minute nowcast. Pan, zoom and a play/pause timeline are included.
+- **7-day forecast and a 24-hour chart**, with rain probability, wind and UV details.
+- **Alert engine** with two sources:
+  - Official products from the US National Weather Service.
+  - Worldwide disaster reports from GDACS for cyclones, floods and wildfires.
+  - Local analysis of forecast data for heat, cold, wind, heavy rain, flash floods, thunderstorms, snow, ice, fog and extreme UV.
+- **Windows toast notifications** for every new alert, plus taskbar flashing.
+- **Custom alert sounds.** Use your own .mp3 for Tornado Warning, Severe Thunderstorm Warning and Flash Flood Warning. Built-in tones are used when no file is set.
+- **Configurable refresh** from 1 to 60 minutes, 5 minutes by default.
+- **Animations:** animated weather artwork that follows the conditions, live gauges, a rotating wind compass, count-up numbers, animated radar playback, sliding notifications and soft page transitions.
+- **Offline copy.** The last successful weather report is saved and shown when the connection drops.
+- **Light and dark aware color palette** tuned for long sessions.
+- **In-app changelog** and this file.
+
+### Notes
+- All data sources are free and need no account, API key or payment.
+- Radar coverage depends on the radar network near you. Outside radar coverage the map still works.
+- Official government alerts are available where a free feed exists. Everywhere else the app derives warnings from the forecast and from GDACS.

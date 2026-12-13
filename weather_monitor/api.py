@@ -1,0 +1,596 @@
+"""Free weather data sources. No API keys, no accounts, no cost.
+
+Open-Meteo  : worldwide forecast + current conditions + geocoding
+NWS         : official US alerts (weather.gov)
+GDACS       : worldwide tropical cyclone / flood / wildfire / drought alerts
+RainViewer  : worldwide radar frames
+NASA GIBS   : public-domain base map tiles
+"""
+from __future__ import annotations
+
+import json
+import math
+import threading
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from datetime import datetime, timedelta, timezone
+
+from . import config
+from .utils import haversine_km, utcnow
+
+_TIMEOUT = 18
+_HEADERS = {"User-Agent": config.USER_AGENT, "Accept": "application/json"}
+_SSL_CTX = None
+
+_current_fields = ",".join((
+    "temperature_2m", "relative_humidity_2m", "apparent_temperature", "is_day",
+    "precipitation", "rain", "snowfall", "weather_code", "cloud_cover",
+    "pressure_msl", "surface_pressure", "wind_speed_10m", "wind_direction_10m",
+    "wind_gusts_10m", "uv_index", "visibility", "dew_point_2m",
+))
+_hourly_fields = ",".join((
+    "temperature_2m", "apparent_temperature", "precipitation", "precipitation_probability",
+    "weather_code", "wind_speed_10m", "wind_gusts_10m", "snowfall", "visibility",
+    "freezing_level_height", "cape", "uv_index",
+))
+_daily_fields = ",".join((
+    "weather_code", "temperature_2m_max", "temperature_2m_min", "apparent_temperature_max",
+    "sunrise", "sunset", "daylight_duration", "precipitation_sum", "rain_sum", "snowfall_sum",
+    "precipitation_probability_max", "wind_speed_10m_max", "wind_gusts_10m_max",
+    "wind_direction_10m_dominant", "uv_index_max",
+))
+_EXTRA_HOURLY = "cape,visibility,wind_gusts_10m,snowfall,precipitation,apparent_temperature,weather_code,temperature_2m"
+
+
+def _context():
+    global _SSL_CTX
+    if _SSL_CTX is None:
+        import ssl
+        _SSL_CTX = ssl.create_default_context()
+    return _SSL_CTX
+
+
+class NetworkError(Exception):
+    pass
+
+
+def get_json(url: str, timeout: int = _TIMEOUT, retries: int = 1):
+    last = None
+    for attempt in range(retries + 1):
+        try:
+            req = urllib.request.Request(url, headers=_HEADERS)
+            with urllib.request.urlopen(req, timeout=timeout, context=_context()) as resp:
+                body = resp.read()
+            return json.loads(body.decode("utf-8", "replace"))
+        except urllib.error.HTTPError as exc:
+            last = f"HTTP {exc.code}"
+            if exc.code in (400, 401, 403, 404):
+                break
+        except (urllib.error.URLError, TimeoutError, OSError) as exc:
+            last = str(getattr(exc, "reason", exc))
+        except ValueError as exc:
+            last = f"Bad JSON: {exc}"
+        if attempt < retries:
+            time.sleep(0.8 + attempt)
+    raise NetworkError(last or "Network request failed")
+
+
+# ------------------------------------------------------------------ geocoding
+def geocode(query: str, count: int = 8, language: str = "en") -> list[dict]:
+    query = (query or "").strip()
+    if len(query) < 2:
+        return []
+    url = (
+        "https://geocoding-api.open-meteo.com/v1/search?"
+        + urllib.parse.urlencode({
+            "name": query, "count": count, "language": language, "format": "json",
+        })
+    )
+    data = get_json(url)
+    out = []
+    for item in data.get("results") or []:
+        if item.get("latitude") is None:
+            continue
+        out.append({
+            "name": item.get("name", ""),
+            "admin1": item.get("admin1", "") or "",
+            "country": item.get("country", "") or "",
+            "country_code": (item.get("country_code", "") or "").upper(),
+            "lat": float(item["latitude"]),
+            "lon": float(item["longitude"]),
+            "timezone": item.get("timezone", "auto") or "auto",
+            "population": item.get("population") or 0,
+        })
+    return out
+
+
+def locate_by_ip() -> dict | None:
+    """Best-effort automatic location. Free, no key."""
+    try:
+        data = get_json("https://ipapi.co/json/", timeout=10, retries=0)
+        lat, lon = data.get("latitude"), data.get("longitude")
+        if lat is None or lon is None:
+            raise NetworkError("no coordinates")
+        return {
+            "name": data.get("city") or data.get("region") or "My location",
+            "admin1": data.get("region") or "",
+            "country": data.get("country_name") or "",
+            "country_code": (data.get("country_code") or "").upper(),
+            "lat": float(lat),
+            "lon": float(lon),
+            "timezone": data.get("timezone", "auto") or "auto",
+            "population": 0,
+            "approximate": True,
+        }
+    except (NetworkError, ValueError, TypeError):
+        return None
+
+
+def reverse_label(lat: float, lon: float) -> dict | None:
+    try:
+        url = (
+            "https://api.bigdatacloud.net/data/reverse-geocode-client?"
+            + urllib.parse.urlencode({
+                "latitude": f"{lat:.3f}", "longitude": f"{lon:.3f}", "localityLanguage": "en",
+            })
+        )
+        data = get_json(url, timeout=10, retries=0)
+        name = data.get("city") or data.get("locality") or data.get("principalSubdivision") or "Point"
+        return {
+            "name": name,
+            "admin1": data.get("principalSubdivision") or "",
+            "country": data.get("countryName") or "",
+            "country_code": (data.get("countryCode") or "").upper(),
+            "lat": lat, "lon": lon, "timezone": "auto", "population": 0,
+        }
+    except NetworkError:
+        return None
+
+
+# ------------------------------------------------------------------ weather
+def fetch_weather(lat: float, lon: float) -> dict:
+    params = {
+        "latitude": f"{lat:.4f}",
+        "longitude": f"{lon:.4f}",
+        "current": _current_fields,
+        "hourly": _hourly_fields,
+        "daily": _daily_fields,
+        "forecast_days": 7,
+        "forecast_minutely_15": 8,
+        "minutely_15": "precipitation,precipitation_probability",
+        "past_days": 1,
+        "timezone": "auto",
+        "wind_speed_unit": "kmh",
+        "temperature_unit": "celsius",
+        "precipitation_unit": "mm",
+    }
+    url = "https://api.open-meteo.com/v1/forecast?" + urllib.parse.urlencode(params)
+    data = get_json(url, timeout=20, retries=2)
+    return _normalise_weather(data)
+
+
+def _series(block: dict, key: str) -> list:
+    if not isinstance(block, dict):
+        return []
+    return block.get(key) or []
+
+
+def _normalise_weather(data: dict) -> dict:
+    current = data.get("current") or {}
+    hourly = data.get("hourly") or {}
+    daily = data.get("daily") or {}
+    now_local = current.get("time") or ""
+    offset = data.get("utc_offset_seconds") or 0
+
+    # keep only hours from now onward (48h window)
+    times = _series(hourly, "time")
+    yesterday_temp = None
+    if now_local:
+        try:
+            stamp = datetime.fromisoformat(str(now_local))
+            ykey = (stamp - timedelta(days=1)).strftime("%Y-%m-%dT%H")
+        except ValueError:
+            ykey = ""
+        for i, t in enumerate(times):
+            if str(t)[:13] == ykey:
+                try:
+                    yesterday_temp = (hourly.get("temperature_2m") or [])[i]
+                except IndexError:
+                    pass
+                break
+    start = 0
+    if now_local:
+        hour_key = now_local[:13]
+        for i, t in enumerate(times):
+            if str(t)[:13] >= hour_key:
+                start = i
+                break
+
+    def hcut(key):
+        return _series(hourly, key)[start:]
+
+    norm = {
+        "fetched_at": time.time(),
+        "timezone": data.get("timezone", "UTC"),
+        "tz_abbr": data.get("timezone_abbreviation", ""),
+        "utc_offset": offset,
+        "elevation": data.get("elevation"),
+        "current": {
+            "time": current.get("time"),
+            "temp": current.get("temperature_2m"),
+            "feels": current.get("apparent_temperature"),
+            "humidity": current.get("relative_humidity_2m"),
+            "dew_point": current.get("dew_point_2m"),
+            "is_day": bool(current.get("is_day", 1)),
+            "precip": current.get("precipitation") or 0.0,
+            "rain": current.get("rain") or 0.0,
+            "snow": current.get("snowfall") or 0.0,
+            "code": current.get("weather_code"),
+            "cloud": current.get("cloud_cover"),
+            "pressure": current.get("pressure_msl") or current.get("surface_pressure"),
+            "wind": current.get("wind_speed_10m"),
+            "wind_dir": current.get("wind_direction_10m"),
+            "gust": current.get("wind_gusts_10m"),
+            "uv": current.get("uv_index"),
+            "visibility": current.get("visibility"),
+            "yesterday_temp": yesterday_temp,
+        },
+        "hourly": {
+            "time": hcut("time"),
+            "temp": hcut("temperature_2m"),
+            "feels": hcut("apparent_temperature"),
+            "precip": hcut("precipitation"),
+            "prob": hcut("precipitation_probability"),
+            "code": hcut("weather_code"),
+            "wind": hcut("wind_speed_10m"),
+            "gust": hcut("wind_gusts_10m"),
+            "snow": hcut("snowfall"),
+            "visibility": hcut("visibility"),
+            "cape": hcut("cape"),
+            "uv": hcut("uv_index"),
+        },
+        "minutely": {
+            "time": _series(data.get("minutely_15") or {}, "time"),
+            "precip": _series(data.get("minutely_15") or {}, "precipitation"),
+            "prob": _series(data.get("minutely_15") or {}, "precipitation_probability"),
+        },
+        "daily": {
+            "time": _series(daily, "time"),
+            "code": _series(daily, "weather_code"),
+            "tmax": _series(daily, "temperature_2m_max"),
+            "tmin": _series(daily, "temperature_2m_min"),
+            "feels_max": _series(daily, "apparent_temperature_max"),
+            "sunrise": _series(daily, "sunrise"),
+            "sunset": _series(daily, "sunset"),
+            "precip_sum": _series(daily, "precipitation_sum"),
+            "rain_sum": _series(daily, "rain_sum"),
+            "snow_sum": _series(daily, "snowfall_sum"),
+            "prob_max": _series(daily, "precipitation_probability_max"),
+            "wind_max": _series(daily, "wind_speed_10m_max"),
+            "gust_max": _series(daily, "wind_gusts_10m_max"),
+            "wind_dir": _series(daily, "wind_direction_10m_dominant"),
+            "uv_max": _series(daily, "uv_index_max"),
+        },
+    }
+    norm["summary"] = _build_summary(norm)
+    return norm
+
+
+def _build_summary(weather: dict) -> dict:
+    """Free-text style summary computed locally (no extra API)."""
+    cur = weather.get("current", {})
+    today = weather.get("daily", {})
+    hi = (today.get("tmax") or [None])[0]
+    lo = (today.get("tmin") or [None])[0]
+    bits = []
+    code = cur.get("code")
+    if code is not None:
+        from .theme import condition_text
+        bits.append(condition_text(code))
+    if hi is not None and lo is not None:
+        bits.append(f"High {hi:.0f}°, low {lo:.0f}°")
+    gust = cur.get("gust")
+    if gust and gust >= 50:
+        bits.append(f"Gusts to {gust:.0f} km/h")
+    return {"short": " · ".join(bits)}
+
+
+def pressure_trend(daily_wind=None) -> str:
+    return "steady"
+
+
+# ------------------------------------------------------------------ alerts
+def _nws_point(lat: float, lon: float) -> str:
+    return f"{lat:.4f},{lon:.4f}"
+
+
+def fetch_nws_alerts(lat: float, lon: float) -> list[dict]:
+    """Official US alerts. Returns [] outside the US or on failure."""
+    if not (24.0 <= lat <= 50.0 and -125.0 <= lon <= -66.0) and not (51.0 <= lat <= 72.0 and -170.0 <= lon <= -129.0):
+        return []
+    url = "https://api.weather.gov/alerts/active?" + urllib.parse.urlencode({
+        "point": _nws_point(lat, lon), "status": "actual",
+    })
+    try:
+        data = get_json(url, timeout=15, retries=1)
+    except NetworkError:
+        return []
+    out = []
+    for feature in data.get("features") or []:
+        props = feature.get("properties") or {}
+        out.append({
+            "id": props.get("id") or feature.get("id") or "",
+            "event": props.get("event") or "Weather alert",
+            "severity": (props.get("severity") or "Moderate"),
+            "certainty": props.get("certainty"),
+            "urgency": props.get("urgency"),
+            "onset": props.get("onset") or props.get("effective"),
+            "ends": props.get("ends") or props.get("expires"),
+            "headline": props.get("headline") or "",
+            "description": props.get("description") or "",
+            "instruction": props.get("instruction") or "",
+            "area": props.get("areaDesc") or "",
+            "sender": props.get("senderName") or "National Weather Service",
+            "source": "NWS",
+            "url": props.get("uri") or "https://www.weather.gov",
+        })
+    return out
+
+
+def fetch_gdacs_alerts(lat: float, lon: float, radius_km: float = 600.0) -> list[dict]:
+    """Worldwide disasters reported by GDACS (cyclones, floods, wildfires)."""
+    end = utcnow().date()
+    start = end - timedelta(days=14)
+    url = (
+        "https://www.gdacs.org/gdacsapi/api/events/geteventlist/SEARCH?"
+        + urllib.parse.urlencode({
+            "fromDate": start.isoformat(),
+            "toDate": end.isoformat(),
+            "eventlist": "TC;FL;WF;TS",
+            "limit": 60,
+        })
+    )
+    try:
+        data = get_json(url, timeout=7, retries=0)
+    except NetworkError:
+        return []
+    out = []
+    for feature in data.get("features") or []:
+        props = feature.get("properties") or {}
+        geom = feature.get("geometry") or {}
+        coords = geom.get("coordinates") or [None, None]
+        if geom.get("type") != "Point" or len(coords) < 2:
+            continue
+        elon, elat = coords[0], coords[1]
+        if elat is None or elon is None:
+            continue
+        etype = (props.get("eventtype") or "").upper()
+        dist = haversine_km(lat, lon, float(elat), float(elon))
+        if dist > radius_km:
+            continue
+        if etype == "TC" and dist > 650:
+            continue
+        if etype == "TS" and dist > 1200:
+            continue
+        if etype in ("FL", "WF") and dist > 320:
+            continue
+        out.append({
+            "id": f"gdacs-{props.get('eventtype')}-{props.get('eventid')}-{props.get('episodeid')}",
+            "event": props.get("eventname") or props.get("name") or "Disaster alert",
+            "name": props.get("name") or "",
+            "type": props.get("eventtype") or "",
+            "alertlevel": (props.get("alertlevel") or "Green"),
+            "description": props.get("htmldescription") or props.get("description") or "",
+            "from": props.get("fromdate"), "to": props.get("todate"),
+            "lat": float(elat), "lon": float(elon), "distance_km": dist,
+            "url": (props.get("url") or {}).get("report") or "https://www.gdacs.org",
+            "source": "GDACS",
+        })
+    return out
+
+
+# ------------------------------------------------------------------ radar
+def fetch_radar_index() -> dict:
+    data = get_json("https://api.rainviewer.com/public/weather-maps.json", timeout=15, retries=1)
+    host = data.get("host") or "https://tilecache.rainviewer.com"
+    radar = data.get("radar") or {}
+    frames = []
+    for item in (radar.get("past") or [])[-10:]:
+        if item.get("path"):
+            frames.append({"time": int(item["time"]), "path": item["path"]})
+    for item in radar.get("nowcast") or []:
+        if item.get("path"):
+            frames.append({"time": int(item["time"]), "path": item["path"], "forecast": True})
+    return {"host": host, "frames": frames, "generated": data.get("generated")}
+
+
+# ------------------------------------------------------------------ tiles
+def fetch_bytes(url: str, timeout: int = 15) -> bytes:
+    req = urllib.request.Request(url, headers={"User-Agent": config.USER_AGENT})
+    with urllib.request.urlopen(req, timeout=timeout, context=_context()) as resp:
+        return resp.read()
+
+
+def parallel_map(func, items, workers: int = 6):
+    """Run func over items with a thread pool and return results in order."""
+    results = [None] * len(items)
+    lock = threading.Lock()
+    index = [0]
+
+    def worker():
+        while True:
+            with lock:
+                i = index[0]
+                index[0] += 1
+            if i >= len(items):
+                return
+            try:
+                results[i] = func(items[i])
+            except Exception:
+                results[i] = None
+
+    threads = [threading.Thread(target=worker, daemon=True) for _ in range(min(workers, max(1, len(items))))]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(timeout=30)
+    return results
+
+
+def sunrise_sunset_today(weather: dict):
+    try:
+        sr = datetime.fromisoformat(weather["daily"]["sunrise"][0])
+        ss = datetime.fromisoformat(weather["daily"]["sunset"][0])
+        return sr, ss
+    except (KeyError, IndexError, TypeError, ValueError):
+        return None, None
+
+
+# ------------------------------------------------------------------ air / sea
+_AIR_FIELDS = (
+    "european_aqi,us_aqi,pm2_5,pm10,ozone,nitrogen_dioxide,sulphur_dioxide,"
+    "carbon_monoxide,alder_pollen,birch_pollen,grass_pollen,mugwort_pollen,"
+    "olive_pollen,ragweed_pollen"
+)
+POLLEN_FIELDS = ("grass_pollen", "birch_pollen", "alder_pollen", "olive_pollen",
+                 "ragweed_pollen", "mugwort_pollen")
+
+
+def fetch_air(lat: float, lon: float) -> dict | None:
+    """Air quality and pollen. Free, no key. Pollen is only in Europe."""
+    url = "https://air-quality-api.open-meteo.com/v1/air-quality?" + urllib.parse.urlencode({
+        "latitude": f"{lat:.3f}", "longitude": f"{lon:.3f}",
+        "current": _AIR_FIELDS, "timezone": "auto",
+    })
+    try:
+        data = get_json(url, timeout=12, retries=1)
+    except NetworkError:
+        return None
+    current = data.get("current") or {}
+    if not current:
+        return None
+    return {"current": current, "timezone": data.get("timezone", "UTC"),
+            "fetched_at": time.time()}
+
+
+def fetch_marine(lat: float, lon: float) -> dict | None:
+    """Wave and sea data from the free Open-Meteo marine model."""
+    url = "https://marine-api.open-meteo.com/v1/marine?" + urllib.parse.urlencode({
+        "latitude": f"{lat:.3f}", "longitude": f"{lon:.3f}",
+        "current": "wave_height,wave_period,wave_direction,sea_surface_temperature",
+        "timezone": "auto",
+    })
+    try:
+        data = get_json(url, timeout=12, retries=0)
+    except NetworkError:
+        return None
+    current = data.get("current") or {}
+    if not any(current.get(k) is not None for k in
+               ("wave_height", "wave_period", "sea_surface_temperature")):
+        return None
+    return {"current": current, "timezone": data.get("timezone", "UTC")}
+
+
+# ------------------------------------------------------------------ official extra feeds
+def _in_us(lat: float, lon: float) -> bool:
+    return (24.0 <= lat <= 50.0 and -125.0 <= lon <= -66.0) or \
+           (51.0 <= lat <= 72.0 and -170.0 <= lon <= -129.0)
+
+
+def _in_canada(lat: float, lon: float) -> bool:
+    return 41.0 <= lat <= 84.0 and -141.0 <= lon <= -52.0
+
+
+def _ring_has(ring, x: float, y: float) -> bool:
+    inside = False
+    n = len(ring)
+    j = n - 1
+    for i in range(n):
+        xi, yi = ring[i][0], ring[i][1]
+        xj, yj = ring[j][0], ring[j][1]
+        if ((yi > y) != (yj > y)) and (x < (xj - xi) * (y - yi) / ((yj - yi) or 1e-12) + xi):
+            inside = not inside
+        j = i
+    return inside
+
+
+def _geometry_has(geometry: dict, lon: float, lat: float) -> bool:
+    if not isinstance(geometry, dict):
+        return True
+    kind = geometry.get("type")
+    coords = geometry.get("coordinates") or []
+    if kind == "Polygon":
+        return bool(coords) and _ring_has(coords[0], lon, lat)
+    if kind == "MultiPolygon":
+        return any(poly and _ring_has(poly[0], lon, lat) for poly in coords)
+    return True
+
+
+def fetch_spc(lat: float, lon: float) -> dict | None:
+    """US Storm Prediction Center Day 1 outlook for the point.
+
+    Returns the strongest risk area that contains the place, or None.
+    """
+    if not _in_us(lat, lon):
+        return None
+    url = "https://www.spc.noaa.gov/products/outlook/day1otlk_cat.nolyr.geojson"
+    try:
+        data = get_json(url, timeout=20, retries=1)
+    except NetworkError:
+        return None
+    best = None
+    for feature in data.get("features") or []:
+        props = feature.get("properties") or {}
+        dn = props.get("DN")
+        label = (props.get("LABEL") or "").upper()
+        if not isinstance(dn, (int, float)) or dn < 4:
+            continue
+        if not _geometry_has(feature.get("geometry") or {}, lon, lat):
+            continue
+        if best is None or dn > best.get("dn", 0):
+            best = {
+                "dn": int(dn), "label": label,
+                "name": props.get("LABEL2") or label,
+                "valid": props.get("VALID_ISO") or "",
+                "expire": props.get("EXPIRE_ISO") or "",
+            }
+    return best
+
+
+def _iso_after(value: str, when: datetime) -> bool:
+    try:
+        stamp = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+    except (TypeError, ValueError):
+        return True
+    if stamp.tzinfo is None:
+        stamp = stamp.replace(tzinfo=timezone.utc)
+    return stamp > when
+
+
+def fetch_eccc_alerts(lat: float, lon: float) -> list[dict]:
+    """Official Environment Canada weather alerts near the point."""
+    if not _in_canada(lat, lon):
+        return []
+    bbox = f"{lon - 1.0:.3f},{lat - 0.7:.3f},{lon + 1.0:.3f},{lat + 0.7:.3f}"
+    url = "https://api.weather.gc.ca/collections/weather-alerts/items?" + urllib.parse.urlencode({
+        "f": "json", "limit": 100, "bbox": bbox,
+    })
+    try:
+        data = get_json(url, timeout=20, retries=1)
+    except NetworkError:
+        return []
+    now = utcnow()
+    out = []
+    for feature in data.get("features") or []:
+        props = feature.get("properties") or {}
+        status = (props.get("status_en") or "").lower()
+        if status in ("ended", "cancelled"):
+            continue
+        if not _iso_after(props.get("expiration_datetime") or "", now):
+            continue
+        if not _geometry_has(feature.get("geometry") or {}, lon, lat):
+            continue
+        out.append(dict(props))
+    return out

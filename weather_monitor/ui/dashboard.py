@@ -1,0 +1,480 @@
+"""Dashboard: current conditions, metrics, alerts and the week ahead."""
+from __future__ import annotations
+
+import time
+import tkinter as tk
+from datetime import datetime
+
+from .. import i18n, theme
+from ..utils import (clamp, fmt_pressure, fmt_speed, fmt_temp, human_time_ago, mix,
+                     pressure_unit_label, speed_unit_label, temp_unit_label, truncate)
+from . import paint
+from .anim import Anim
+from .icons import draw_icon
+from .scene import Compass, Gauge, SceneState, Thermo, draw_scene, draw_weather_icon
+from .widgets import GradientCard, RoundCard, label, text_width
+
+
+def temp_color(temp_c):
+    if temp_c is None:
+        return theme.ACCENT
+    stops = [(-20, "#5AA9FF"), (0, "#6FC3F7"), (12, "#5FD3C4"), (22, "#9BE564"),
+             (30, "#FFC857"), (38, "#FF8A3D"), (46, "#FF4D6D")]
+    if temp_c <= stops[0][0]:
+        return stops[0][1]
+    for (t0, c0), (t1, c1) in zip(stops, stops[1:]):
+        if temp_c <= t1:
+            return mix(c0, c1, (temp_c - t0) / (t1 - t0))
+    return stops[-1][1]
+
+
+class HeroCard(GradientCard):
+    def __init__(self, master, app):
+        super().__init__(master, top="#1A4166", bottom="#0C1728", radius=24,
+                         border="#27496F", glow="#3C8BE0", glow_xy=(0.8, 0.18))
+        self.app = app
+        self.state = SceneState()
+        self._anim = Anim(self)
+        self._temp_value = None
+        self._tween = None
+        self.bind("<Configure>", lambda e: self._draw(), add="+")
+        self._anim.repeat(45, self._tick)
+
+    # ------------------------------------------------------------------
+    def refresh_data(self):
+        weather = self.app.weather
+        target = (weather or {}).get("current", {}).get("temp")
+        start = self._temp_value if self._temp_value is not None else (target or 0)
+        if target is None:
+            self._draw()
+            return
+        self._anim.tween(720, lambda t: self._set_temp(start + (target - start) * t))
+        self._draw()
+
+    def _set_temp(self, value):
+        self._temp_value = value
+        self.itemconfigure("temp", text=fmt_temp(value, self.app.settings.temp_unit()))
+
+    def _tick(self, dt):
+        weather = self.app.weather
+        if not weather:
+            return
+        cur = weather["current"]
+        kind = theme.condition_kind(cur.get("code") or 0)
+        self.draw_art(kind, cur.get("is_day", True), dt)
+
+    def draw_art(self, kind, is_day, dt):
+        w, h = self.winfo_width(), self.winfo_height()
+        if w < 100:
+            return
+        box_w = int(min(290, w * 0.38))
+        x0 = w - box_w - 12
+        y0 = 18
+        draw_scene(self, x0, y0, box_w, h - 34, kind, is_day, self.state, dt,
+                   tags="scene", moon_bg="#14325A")
+
+    def _draw(self):
+        self.delete("txt")
+        self.delete("scene")
+        w, h = self.winfo_width(), self.winfo_height()
+        if w < 80 or h < 80:
+            return
+        weather = self.app.weather
+        place = self.app.settings.place
+        unit = self.app.settings.temp_unit()
+        if not weather:
+            failed = self.app.status == "error"
+            self.create_text(32, 34, text="NO DATA YET" if failed else "LOADING WEATHER",
+                             anchor="w", tags="txt", font=theme.font(9, "bold"),
+                             fill=theme.EXTREME if failed else "#8FB6DC")
+            self.create_text(32, 78, text="—", anchor="w", font=theme.font(46, "bold"),
+                             fill="#F2F7FF", tags="txt")
+            message = (self.app.error_text or "The weather service did not answer.") if failed \
+                else "Connecting to Open-Meteo…"
+            self.create_text(32, 142, text=message, anchor="w", tags="txt",
+                             font=theme.font(11, "bold"),
+                             fill=theme.WARN if failed else "#C7D8EA", width=w - 340)
+            hint = ("Retrying every minute. Check your internet connection, or press F5." if failed
+                    else "Free data, no account needed.")
+            self.create_text(32, 142 + (46 if failed else 26), text=hint, anchor="w", tags="txt",
+                             font=theme.font(8), fill="#93A9C4", width=w - 340)
+            if failed:
+                draw_icon(self, "alerts", 40, h - 40, 18, theme.WARN, 1.7)
+            return
+        cur = weather["current"]
+        daily = weather["daily"]
+        hi = (daily.get("tmax") or [None])[0]
+        lo = (daily.get("tmin") or [None])[0]
+        name = place.get("name") or "Your location"
+        code = cur.get("code")
+        self.create_text(32, 30, text=i18n.t("dash.currently").upper(), anchor="w", tags="txt",
+                         font=theme.font(8, "bold"), fill="#8FB6DC")
+        self.create_text(32, 50, text=truncate(name.upper(), 26), anchor="w", tags="txt",
+                         font=theme.font(10, "bold"), fill="#8FB6DC")
+        big = theme.font(46, "bold")
+        baseline = int(h * 0.47)
+        temp_text = fmt_temp(cur.get("temp"), unit)
+        self.create_text(30, baseline, text=temp_text, anchor="sw", tags=("txt", "temp"),
+                         font=big, fill="#F2F7FF")
+        self._temp_value = cur.get("temp")
+        self.create_text(34 + self._text_w(temp_text, big), baseline - 2,
+                         text=temp_unit_label(unit), anchor="sw", tags="txt",
+                         font=theme.font(15, "bold"), fill="#9FC0DE")
+        self.create_text(32, baseline + 30, text=theme.condition_text(code), anchor="w", tags="txt",
+                         font=theme.font(14, "bold"), fill="#EAF2FF")
+        feels = cur.get("feels")
+        self.create_text(32, baseline + 55,
+                         text=f"{i18n.t('dash.feels')} {fmt_temp(feels, unit, with_unit=True)}",
+                         anchor="w", tags="txt", font=theme.font(10), fill="#B9CDE2")
+        parts = []
+        if hi is not None:
+            parts.append(f"H {fmt_temp(hi, unit)}°")
+        if lo is not None:
+            parts.append(f"L {fmt_temp(lo, unit)}°")
+        gust = cur.get("gust")
+        if gust:
+            parts.append(f"Gusts {fmt_speed(gust, self.app.settings.wind_unit())} {speed_unit_label(self.app.settings.wind_unit())}")
+        if parts:
+            self.create_text(32, baseline + 78, text="   ·   ".join(parts), anchor="w", tags="txt",
+                             font=theme.font(9), fill="#8FB6DC")
+        rain_note = self._rain_note(weather)
+        if rain_note:
+            self.create_text(32, baseline + 98, text=rain_note, anchor="w", tags="txt",
+                             font=theme.font(8, "bold"), fill="#7FD3FF")
+        yesterday = self._yesterday_note(cur, unit)
+        if yesterday:
+            self.create_text(32, baseline + (116 if rain_note else 98), text=yesterday,
+                             anchor="w", tags="txt", font=theme.font(8), fill="#9FC0DE")
+        if self.app.last_update:
+            age = human_time_ago(time.time() - self.app.last_update)
+            self.create_text(w - 24, h - 22, text=f"Updated {age}", anchor="e", tags="txt",
+                             font=theme.font(8), fill="#7F97B4")
+        kind = theme.condition_kind(code or 0)
+        self.draw_art(kind, cur.get("is_day", True), 0.04)
+
+    @staticmethod
+    def _text_w(text, font):
+        return text_width(text, font)
+
+    @staticmethod
+    def _rain_note(weather):
+        minutely = weather.get("minutely") or {}
+        precip = minutely.get("precip") or []
+        if not precip:
+            return ""
+        for index, value in enumerate(precip[:9]):
+            if isinstance(value, (int, float)) and value >= 0.1:
+                if index == 0:
+                    return i18n.t("dash.rain_now")
+                return i18n.t("dash.rain_in", minutes=index * 15)
+        current = (weather.get("current") or {}).get("precip")
+        if isinstance(current, (int, float)) and current >= 0.1:
+            return i18n.t("dash.rain_now")
+        return i18n.t("dash.no_rain")
+
+    def _yesterday_note(self, cur, unit):
+        today = cur.get("temp")
+        before = cur.get("yesterday_temp")
+        if not isinstance(today, (int, float)) or not isinstance(before, (int, float)):
+            return ""
+        delta = today - before
+        if abs(delta) < 0.5:
+            return i18n.t("dash.same")
+        key = "dash.warmer" if delta > 0 else "dash.colder"
+        return i18n.t(key, delta=fmt_temp(abs(delta), unit))
+
+
+class AlertPill(tk.Canvas):
+    def __init__(self, master, alert, command, width=450, height=44):
+        super().__init__(master, width=width, height=height, bg=theme.BG, highlightthickness=0, bd=0)
+        self.alert = alert
+        self.command = command
+        self.w, self.h = width, height
+        self.color = theme.SEVERITY_COLOR.get(alert.severity, theme.WARN)
+        self.configure(cursor="hand2")
+        self.bind("<Button-1>", lambda e: command())
+        self.bind("<Configure>", lambda e: self._draw())
+        self._draw()
+
+    def _draw(self):
+        self.delete("all")
+        w = self.winfo_width() or self.w
+        h = self.h
+        paint.round_rect(self, 0, 0, w, h, 12, fill=mix(self.color, theme.BG, 0.88), outline="")
+        paint.round_rect(self, 0, 8, 3, h - 8, 2, fill=self.color, outline="")
+        draw_icon(self, self.alert.icon, 24, h / 2, 17, self.color, 1.8)
+        self.create_text(44, 15, text=truncate(self.alert.title, 34), anchor="w",
+                         font=theme.font(9, "bold"), fill=theme.TEXT)
+        sub = self.alert.place or self.alert.area or self.alert.source
+        self.create_text(44, 31, text=truncate(f"{theme.SEVERITY_LABEL.get(self.alert.severity, '')} · {sub}", 46),
+                         anchor="w", font=theme.font(8), fill=theme.MUTED)
+
+
+class AlertStrip(tk.Frame):
+    def __init__(self, master, app):
+        super().__init__(master, bg=theme.BG, height=44)
+        self.app = app
+        self.pack_propagate(False)
+        self.inner = tk.Frame(self, bg=theme.BG)
+        self.inner.pack(fill="both", expand=True)
+
+    def refresh_data(self):
+        for child in self.inner.winfo_children():
+            child.destroy()
+        alerts = self.app.alerts[:2]
+        if not alerts:
+            c = tk.Canvas(self.inner, bg=theme.BG, height=44, highlightthickness=0, bd=0)
+            c.pack(fill="x", expand=True)
+
+            def draw(_=None):
+                if not c.winfo_exists():
+                    return
+                c.delete("all")
+                w = c.winfo_width()
+                if w < 20:
+                    return
+                paint.round_rect(c, 0, 2, w, 42, 12, fill=mix(theme.OK, theme.CARD, 0.88), outline="")
+                draw_icon(c, "shield", 24, 22, 16, theme.OK, 1.6)
+                place = self.app.settings.place.get("name", "your area")
+                c.create_text(44, 22, text=i18n.t("dash.no_alerts", place=place), anchor="w",
+                              font=theme.font(9, "bold"),
+                              fill=mix(theme.OK, theme.TEXT, 0.18))
+                c.create_text(w - 18, 22, text=i18n.t("dash.watching"), anchor="e",
+                              font=theme.font(8),
+                              fill=theme.OK)
+            c.bind("<Configure>", draw)
+            self.after(10, draw)
+            return
+        for i, alert in enumerate(alerts):
+            pill = AlertPill(self.inner, alert, lambda: self.app.go_to("alerts"),
+                             width=440 if len(alerts) == 1 else 300)
+            pill.pack(side="left", fill="x", expand=True, padx=(0, 8))
+
+
+class MetricCard(RoundCard):
+    def __init__(self, master, title, icon, color=theme.ACCENT, visual="gauge"):
+        super().__init__(master, radius=18, pad=14, hoverable=True)
+        self.color = color
+        head = tk.Frame(self.body, bg=self.fill)
+        head.pack(fill="x")
+        ic = tk.Canvas(head, width=18, height=18, bg=self.fill, highlightthickness=0, bd=0)
+        ic.pack(side="left")
+        draw_icon(ic, icon, 9, 9, 15, color, 1.7)
+        label(head, title.upper(), 8, "bold", theme.MUTED, bg=self.fill).pack(side="left", padx=(6, 0))
+
+        content = tk.Frame(self.body, bg=self.fill)
+        content.pack(fill="both", expand=True, pady=(2, 0))
+        self.visual_holder = tk.Frame(content, bg=self.fill, width=72, height=72)
+        self.visual_holder.pack(side="left")
+        self.visual_holder.pack_propagate(False)
+        right = tk.Frame(content, bg=self.fill)
+        right.pack(side="left", fill="both", expand=True, padx=(4, 0))
+        self.value = label(right, "—", 16, "bold", theme.TEXT, bg=self.fill)
+        self.value.pack(anchor="w", pady=(8, 0))
+        self.caption = label(right, "", 8, "normal", theme.MUTED, bg=self.fill,
+                             justify="left", wraplength=104)
+        self.caption.pack(anchor="w", pady=(2, 0))
+
+        self.viz = None
+        if visual == "gauge":
+            self.viz = Gauge(self.visual_holder, size=68, color=color, bg=self.fill,
+                             show_text=False, thickness=7)
+        elif visual == "compass":
+            self.viz = Compass(self.visual_holder, size=68, color=color, bg=self.fill, show_speed=False)
+        elif visual == "thermo":
+            self.viz = Thermo(self.visual_holder, width=17, height=54, color=color, bg=self.fill)
+        if self.viz:
+            self.viz.pack(pady=2)
+
+    def set(self, value_text, caption_text="", fraction=None, raw=None, direction=None):
+        self.value.config(text=value_text)
+        self.caption.config(text=caption_text)
+        if isinstance(self.viz, Gauge) and fraction is not None:
+            self.viz.set(fraction, animate=True)
+        elif isinstance(self.viz, Compass) and direction is not None:
+            self.viz.set(direction, raw or 0)
+        elif isinstance(self.viz, Thermo) and fraction is not None:
+            self.viz.set(fraction, color=temp_color(raw))
+
+
+class DayTile(tk.Canvas):
+    def __init__(self, master, day, code, tmax, tmin, prob, is_today, unit="c", bg=theme.CARD):
+        super().__init__(master, bg=bg, height=118, width=96, highlightthickness=0, bd=0)
+        self.day = day
+        self.code = code
+        self.tmax = tmax
+        self.tmin = tmin
+        self.prob = prob or 0
+        self.is_today = is_today
+        self.unit = unit
+        self.bg = bg
+        self.hover = False
+        self.bind("<Enter>", lambda e: self._set_hover(True))
+        self.bind("<Leave>", lambda e: self._set_hover(False))
+        self.bind("<Configure>", lambda e: self._draw())
+        self._draw()
+
+    def _set_hover(self, value):
+        self.hover = value
+        self._draw()
+
+    def _draw(self):
+        self.delete("all")
+        w = self.winfo_width() or 96
+        h = 126
+        if self.hover or self.is_today:
+            paint.round_rect(self, 0, 0, w, h, 12,
+                             fill=mix(self.bg, theme.ACCENT, 0.12 if self.hover else 0.08), outline="")
+        self.create_text(w / 2, 16, text=self.day.upper(), font=theme.font(8, "bold"),
+                         fill=theme.ACCENT if self.is_today else theme.MUTED)
+        kind = theme.condition_kind(self.code)
+        draw_weather_icon(self, kind, w / 2, 47, 27)
+        hx = fmt_temp(self.tmax, self.unit)
+        lx = fmt_temp(self.tmin, self.unit)
+        self.create_text(w / 2 - 12, 82, text=f"{hx}°", anchor="e", font=theme.font(11, "bold"),
+                         fill=theme.TEXT)
+        self.create_text(w / 2 + 2, 82, text=f"{lx}°", anchor="w", font=theme.font(9),
+                         fill=theme.MUTED)
+        bar_w = w - 26
+        paint.round_rect(self, 13, 100, 13 + bar_w, 104, 2, fill="#1C273D", outline="")
+        if self.prob:
+            paint.round_rect(self, 13, 100, 13 + max(4, bar_w * self.prob / 100), 104, 2,
+                             fill=theme.ACCENT, outline="")
+        self.create_text(w / 2, 114, text=f"{self.prob:.0f}% rain", font=theme.font(7),
+                         fill=theme.MUTED_DIM)
+
+
+class ForecastStrip(RoundCard):
+    def __init__(self, master, app):
+        super().__init__(master, radius=18, pad=16)
+        self.app = app
+        head = tk.Frame(self.body, bg=self.fill)
+        head.pack(fill="x")
+        label(head, i18n.t("dash.forecast").upper(), 8, "bold", theme.MUTED,
+              bg=self.fill).pack(side="left")
+        self.link = tk.Label(head, text=i18n.t("dash.details") + " →",
+                             font=theme.font(8, "bold"), fg=theme.ACCENT,
+                             bg=self.fill, cursor="hand2")
+        self.link.pack(side="right")
+        self.link.bind("<Button-1>", lambda e: self.app.go_to("forecast"))
+        self.row = tk.Frame(self.body, bg=self.fill)
+        self.row.pack(fill="both", expand=True, pady=(8, 0))
+        self.tiles = []
+
+    def refresh_data(self):
+        for child in self.row.winfo_children():
+            child.destroy()
+        weather = self.app.weather
+        if not weather:
+            label(self.row, "Waiting for forecast data…", 9, fg=theme.MUTED, bg=self.fill).pack()
+            return
+        daily = weather["daily"]
+        unit = self.app.settings.temp_unit()
+        for i in range(min(7, len(daily.get("time", [])))):
+            from ..utils import day_name
+            tile = DayTile(self.row, day_name(daily["time"][i], today=(i == 0)),
+                           (daily.get("code") or [0])[i], (daily.get("tmax") or [None])[i],
+                           (daily.get("tmin") or [None])[i], (daily.get("prob_max") or [0])[i],
+                           i == 0, unit=unit, bg=self.fill)
+            tile.pack(side="left", fill="both", expand=True)
+            self.tiles.append(tile)
+
+
+class DashboardPage(tk.Frame):
+    def __init__(self, master, app):
+        super().__init__(master, bg=theme.BG)
+        self.app = app
+        self.grid_columnconfigure(0, weight=1)
+        self.grid_rowconfigure(1, weight=4, minsize=210)
+        self.grid_rowconfigure(2, weight=0, minsize=134)
+        self.grid_rowconfigure(3, weight=3, minsize=200)
+
+        self.alert_strip = AlertStrip(self, app)
+        self.alert_strip.grid(row=0, column=0, sticky="ew", pady=(0, 8))
+        self.alert_strip.grid_propagate(False)
+
+        self.hero = HeroCard(self, app)
+        self.hero.configure(height=250)
+        self.hero.grid(row=1, column=0, sticky="nsew", pady=(0, 8))
+
+        metrics = tk.Frame(self, bg=theme.BG, height=134)
+        metrics.grid(row=2, column=0, sticky="nsew", pady=(0, 8))
+        metrics.grid_propagate(False)
+        metrics.grid_rowconfigure(0, weight=1)
+        for i in range(4):
+            metrics.grid_columnconfigure(i, weight=1, uniform="m")
+        self.m_feels = MetricCard(metrics, i18n.t("dash.feels"), "thermo", "#FFB35C", "thermo")
+        self.m_humidity = MetricCard(metrics, i18n.t("dash.humidity"), "fog", "#4FC3F7", "gauge")
+        self.m_wind = MetricCard(metrics, i18n.t("dash.wind"), "wind", "#5FD3C4", "compass")
+        self.m_pressure = MetricCard(metrics, i18n.t("dash.pressure"), "gauge", "#B98CFF", "gauge")
+        for card in (self.m_feels, self.m_humidity, self.m_wind, self.m_pressure):
+            card.configure(height=134)
+        for i, card in enumerate((self.m_feels, self.m_humidity, self.m_wind, self.m_pressure)):
+            card.grid(row=0, column=i, sticky="nsew", padx=(0 if i == 0 else 10, 0))
+
+        self.forecast = ForecastStrip(self, app)
+        self.forecast.grid(row=3, column=0, sticky="nsew", pady=(0, 8))
+        self._shown = False
+
+    # ------------------------------------------------------------------
+    def on_show(self):
+        self._shown = True
+        self.refresh_data()
+
+    def on_hide(self):
+        self._shown = False
+
+    def on_place_changed(self):
+        self.refresh_data()
+
+    def refresh_data(self):
+        self.alert_strip.refresh_data()
+        self.hero.refresh_data()
+        self.forecast.refresh_data()
+        self._refresh_metrics()
+
+    def _refresh_metrics(self):
+        weather = self.app.weather
+        unit = self.app.settings.temp_unit()
+        wind_unit = self.app.settings.wind_unit()
+        pressure_unit = self.app.settings.pressure_unit()
+        if not weather:
+            return
+        cur = weather["current"]
+        feels = cur.get("feels")
+        actual = cur.get("temp")
+        if feels is not None and actual is not None:
+            delta = feels - actual
+            if abs(delta) < 0.5:
+                note = "Same as the air temperature"
+            elif delta > 0:
+                note = f"{abs(delta):.0f}° warmer than the air temperature"
+            else:
+                note = f"{abs(delta):.0f}° colder than the air temperature"
+            self.m_feels.set(f"{fmt_temp(feels, unit)}°", note,
+                             fraction=clamp((feels + 25) / 75, 0.02, 1), raw=feels)
+
+        humidity = cur.get("humidity")
+        if humidity is not None:
+            desc = ("Very dry" if humidity < 30 else "Dry" if humidity < 45 else
+                    "Comfortable" if humidity < 65 else "Humid" if humidity < 85 else "Very humid")
+            dew = cur.get("dew_point")
+            note = f"{desc} · dew point {fmt_temp(dew, unit)}°" if dew is not None else desc
+            self.m_humidity.set(f"{humidity:.0f}%", note, fraction=humidity / 100)
+
+        wind = cur.get("wind")
+        if wind is not None:
+            from ..utils import compass_long
+            direction = cur.get("wind_dir")
+            note = f"From {compass_long(direction)}"
+            gust = cur.get("gust")
+            if gust:
+                note += f" · gusts {fmt_speed(gust, wind_unit)}"
+            self.m_wind.set(f"{fmt_speed(wind, wind_unit)} {speed_unit_label(wind_unit)}",
+                            note, raw=wind, direction=direction)
+
+        pressure = cur.get("pressure")
+        if pressure is not None:
+            trend = "High" if pressure >= 1015 else "Low" if pressure <= 1005 else "Normal"
+            self.m_pressure.set(f"{fmt_pressure(pressure, pressure_unit)} {pressure_unit_label(pressure_unit)}",
+                                f"{trend} for the area", fraction=clamp((pressure - 970) / 70, 0.05, 1))

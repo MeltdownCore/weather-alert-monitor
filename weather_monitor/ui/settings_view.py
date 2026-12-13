@@ -1,0 +1,1167 @@
+"""Settings: location, units, refresh, notifications and alert sounds."""
+from __future__ import annotations
+
+import copy
+import json
+import os
+import shutil
+import subprocess
+import sys
+import threading
+import time
+import tkinter as tk
+import webbrowser
+from pathlib import Path
+from tkinter import colorchooser, filedialog, messagebox
+
+from .. import api, autostart, config, i18n, sounds, theme, toasts, updater
+from ..store import _merge, clear_history
+from ..utils import human_time_ago, mix
+from . import paint
+from .icons import draw_icon
+from .widgets import (Chip, PillButton, RoundCard, ScrollFrame, Segmented, StyledEntry,
+                      Toggle, label)
+
+
+class Section(RoundCard):
+    def __init__(self, master, title, subtitle="", icon="settings", color=None, pad=18):
+        super().__init__(master, radius=18, pad=pad)
+        color = color or theme.ACCENT
+        self.header = tk.Frame(self.body, bg=self.fill)
+        self.header.pack(fill="x")
+        ic = tk.Canvas(self.header, width=18, height=18, bg=self.fill, highlightthickness=0, bd=0)
+        ic.pack(side="left")
+        draw_icon(ic, icon, 9, 9, 15, color, 1.7)
+        label(self.header, title, 11, "bold", theme.TEXT, bg=self.fill).pack(side="left", padx=(8, 0))
+        if subtitle:
+            label(self.header, subtitle, 8, fg=theme.MUTED, bg=self.fill).pack(side="left", padx=(10, 0))
+        self.content = tk.Frame(self.body, bg=self.fill)
+        self.content.pack(fill="both", expand=True, pady=(12, 0))
+
+
+class ResultRow(tk.Frame):
+    def __init__(self, master, place, command, bg=None):
+        bg = bg or theme.CARD
+        super().__init__(master, bg=bg)
+        self.place = place
+        self.command = command
+        self.configure(cursor="hand2")
+        inner = tk.Frame(self, bg=bg)
+        inner.pack(fill="x", padx=10, pady=6)
+        pin = tk.Canvas(inner, width=16, height=16, bg=bg, highlightthickness=0, bd=0)
+        pin.pack(side="left")
+        draw_icon(pin, "pin", 8, 8, 12, theme.ACCENT, 1.6)
+        detail = ", ".join([p for p in (place.get("admin1"), place.get("country")) if p])
+        text = tk.Frame(inner, bg=bg)
+        text.pack(side="left", padx=(8, 0))
+        tk.Label(text, text=place["name"], font=theme.font(9, "bold"), fg=theme.TEXT, bg=bg,
+                 anchor="w").pack(anchor="w")
+        tk.Label(text, text=detail or "—", font=theme.font(8), fg=theme.MUTED, bg=bg,
+                 anchor="w").pack(anchor="w")
+        self.bind("<Button-1>", lambda e: command(place))
+        for child in self.winfo_children():
+            child.bind("<Button-1>", lambda e: command(place))
+            for sub in child.winfo_children():
+                sub.bind("<Button-1>", lambda e: command(place))
+        self.bind("<Enter>", lambda e: self.configure(bg=theme.CARD_HI))
+        self.bind("<Leave>", lambda e: self.configure(bg=bg))
+
+
+class SoundRow(tk.Frame):
+    def __init__(self, master, key, app):
+        super().__init__(master, bg=app.pages_bg if hasattr(app, "pages_bg") else theme.CARD)
+        self.key = key
+        self.app = app
+        self.bg = theme.CARD
+        self.configure(bg=self.bg)
+        left = tk.Frame(self, bg=self.bg)
+        left.pack(side="left", fill="x", expand=True)
+        tk.Label(left, text=config.SOUND_LABELS[key], font=theme.font(9, "bold"), fg=theme.TEXT,
+                 bg=self.bg, anchor="w").pack(anchor="w")
+        self.status = tk.Label(left, text="", font=theme.font(8), fg=theme.MUTED, bg=self.bg,
+                               anchor="w")
+        self.status.pack(anchor="w")
+        self.choose_btn = PillButton(self, "Choose .mp3", command=self.choose, height=30,
+                                     variant="soft", font=theme.font(8, "bold"))
+        self.choose_btn.pack(side="right", padx=(6, 0))
+        self.play_btn = PillButton(self, "Play", command=self.play, height=30, variant="ghost",
+                                   font=theme.font(8, "bold"))
+        self.play_btn.pack(side="right", padx=(6, 0))
+        self.reset_btn = PillButton(self, "Default", command=self.reset, height=30, variant="ghost",
+                                    font=theme.font(8))
+        self.reset_btn.pack(side="right", padx=(0, 0))
+        self.update_status()
+
+    def update_status(self):
+        custom = sounds.user_sound_path(self.key, self.app.settings)
+        if custom:
+            self.status.config(text=f"Your file: {os.path.basename(custom)}", fg=theme.OK)
+        elif (self.app.settings.get("emergency_tone", True)
+              and self.key in config.EMERGENCY_KEYS):
+            code = sounds.effective_tone_country(self.app.settings)
+            override = bool(self.app.settings.get("tone_override", ""))
+            prefix = "Tone override" if override else "Country emergency tone"
+            self.status.config(text=f"{prefix} ({code or 'generic'})", fg=theme.ACCENT2)
+        else:
+            self.status.config(text="Built-in alert tone", fg=theme.MUTED)
+
+    def choose(self):
+        path = filedialog.askopenfilename(
+            title=f"Choose the sound for {config.SOUND_LABELS[self.key]}",
+            filetypes=[("MP3 audio", "*.mp3"), ("WAV audio", "*.wav"), ("All files", "*.*")],
+        )
+        if not path:
+            return
+        try:
+            target = sounds.import_sound(path, self.key)
+            self.app.settings.set(f"sounds.{self.key}", str(target))
+            self.app.settings.save()
+            self.update_status()
+            self.play()
+        except ValueError as exc:
+            self.status.config(text=str(exc), fg=theme.EXTREME)
+        except OSError as exc:
+            self.status.config(text=f"Could not copy file: {exc}", fg=theme.EXTREME)
+
+    def play(self):
+        self.app.play_alert_sound(self.key)
+
+    def reset(self):
+        self.app.settings.set(f"sounds.{self.key}", "")
+        self.app.settings.save()
+        self.update_status()
+
+
+class ThemeTile(tk.Canvas):
+    """Small clickable theme swatch."""
+
+    W, H = 84, 58
+
+    def __init__(self, master, key, title, on_pick, selected=False, bg=None):
+        bg = bg or theme.CARD
+        super().__init__(master, width=self.W, height=self.H, bg=bg, highlightthickness=0,
+                         bd=0, cursor="hand2")
+        self.key = key
+        self.title = title
+        self.on_pick = on_pick
+        self.selected = selected
+        self.swatch_bg = bg
+        self.bind("<Button-1>", lambda e: on_pick(key))
+        self._draw()
+
+    def _draw(self):
+        self.delete("all")
+        w, h = self.W, self.H
+        if self.key == "custom":
+            bg, card, accent = theme.BG, theme.CARD, theme.ACCENT
+        else:
+            bg, card, accent = theme.preview(self.key)
+        border = theme.ACCENT if self.selected else theme.BORDER
+        self.create_rectangle(0, 0, w, h, fill=self.swatch_bg, outline="")
+        self.create_rectangle(1, 1, w - 1, 41, fill=bg, outline=border,
+                              width=2 if self.selected else 1)
+        self.create_rectangle(7, 7, w - 22, 34, fill=card, outline="")
+        self.create_rectangle(7, 7, 12, 34, fill=accent, outline="")
+        self.create_rectangle(16, 13, w - 28, 17, fill=accent, outline="")
+        self.create_text(w / 2, 50, text=self.title, font=theme.font(7, "bold" if self.selected else "normal"),
+                         fill=theme.TEXT if self.selected else theme.MUTED)
+
+
+class CustomThemeDialog(tk.Toplevel):
+    """Colour picker for a personal theme."""
+
+    FIELDS = (("bg", "Background"), ("card", "Cards"), ("accent", "Accent"),
+              ("text", "Text"), ("muted", "Secondary text"))
+
+    def __init__(self, app, on_saved):
+        super().__init__(app)
+        self.app = app
+        self.on_saved = on_saved
+        self.title("Custom theme")
+        self.configure(bg=theme.BG)
+        self.resizable(False, False)
+        self.transient(app)
+        self.grab_set()
+        base = (app.settings.get("theme_custom", {}) or {}) if theme.ACTIVE_THEME == "custom" else {}
+        self.values = {
+            "bg": base.get("bg") or theme.BG,
+            "card": base.get("card") or theme.CARD,
+            "accent": base.get("accent") or theme.ACCENT,
+            "text": base.get("text") or theme.TEXT,
+            "muted": base.get("muted") or theme.MUTED,
+            "corner": float(base.get("corner", 0.0) or 0.0),
+        }
+        self.swatches = {}
+
+        wrap = tk.Frame(self, bg=theme.BG, padx=20, pady=16)
+        wrap.pack(fill="both", expand=True)
+        tk.Label(wrap, text="Make your own theme", font=theme.font(13, "bold"), fg=theme.TEXT,
+                 bg=theme.BG).pack(anchor="w")
+        tk.Label(wrap, text="Pick colours. The app rebuilds with them right away.",
+                 font=theme.font(8), fg=theme.MUTED, bg=theme.BG).pack(anchor="w", pady=(2, 12))
+
+        for key, title in self.FIELDS:
+            row = tk.Frame(wrap, bg=theme.BG)
+            row.pack(fill="x", pady=3)
+            tk.Label(row, text=title, font=theme.font(9), fg=theme.TEXT_SOFT, bg=theme.BG,
+                     width=16, anchor="w").pack(side="left")
+            sw = tk.Canvas(row, width=96, height=24, bg=theme.BG, highlightthickness=0, bd=0,
+                           cursor="hand2")
+            sw.pack(side="left")
+            sw.bind("<Button-1>", lambda e, k=key: self._pick(k))
+            self.swatches[key] = sw
+            tk.Label(row, text="click to change", font=theme.font(7), fg=theme.MUTED,
+                     bg=theme.BG).pack(side="left", padx=(8, 0))
+
+        corner_row = tk.Frame(wrap, bg=theme.BG)
+        corner_row.pack(fill="x", pady=(12, 0))
+        tk.Label(corner_row, text="Corners", font=theme.font(9), fg=theme.TEXT_SOFT, bg=theme.BG,
+                 width=16, anchor="w").pack(side="left")
+        self.corner = Segmented(corner_row, [("0.0", "Sharp"), ("0.35", "Soft"), ("0.7", "Round")],
+                                str(self.values["corner"]), self._set_corner, bg=theme.BG,
+                                height=28, font=theme.font(8, "bold"))
+        self.corner.pack(side="left")
+
+        self.preview = tk.Canvas(wrap, height=74, bg=theme.BG, highlightthickness=0, bd=0)
+        self.preview.pack(fill="x", pady=(14, 0))
+        self.hint = tk.Label(wrap, text="", font=theme.font(8), fg=theme.WARN, bg=theme.BG,
+                             anchor="w", justify="left")
+        self.hint.pack(fill="x", pady=(6, 0))
+
+        btns = tk.Frame(wrap, bg=theme.BG)
+        btns.pack(fill="x", pady=(14, 0))
+        PillButton(btns, "Save and apply", command=self._save, height=34,
+                   font=theme.font(9, "bold")).pack(side="right")
+        PillButton(btns, "Cancel", command=self.destroy, height=34, variant="ghost",
+                   font=theme.font(9)).pack(side="right", padx=(0, 8))
+        PillButton(btns, "Start from current", command=self._from_current, height=34,
+                   variant="ghost", font=theme.font(9)).pack(side="left")
+
+        self._redraw()
+        self.update_idletasks()
+        x = app.winfo_rootx() + (app.winfo_width() - self.winfo_width()) // 2
+        y = app.winfo_rooty() + (app.winfo_height() - self.winfo_height()) // 2
+        self.geometry(f"+{max(0, x)}+{max(0, y)}")
+
+    # ------------------------------------------------------------------
+    def _from_current(self):
+        self.values.update({"bg": theme.BG, "card": theme.CARD, "accent": theme.ACCENT,
+                            "text": theme.TEXT, "muted": theme.MUTED})
+        self._redraw()
+
+    def _pick(self, key):
+        rgb, hex_color = colorchooser.askcolor(color=self.values[key], parent=self,
+                                               title="Pick a colour")
+        if hex_color:
+            self.values[key] = hex_color.upper()
+            self._redraw()
+
+    def _set_corner(self, value):
+        self.values["corner"] = float(value)
+        self._redraw()
+
+    def _redraw(self):
+        for key, sw in self.swatches.items():
+            sw.delete("all")
+            sw.create_rectangle(0, 0, 95, 23, fill=self.values[key], outline=theme.BORDER)
+        self.preview.delete("all")
+        w = max(200, self.preview.winfo_width())
+        bg, card, accent = self.values["bg"], self.values["card"], self.values["accent"]
+        self.preview.create_rectangle(0, 0, w, 74, fill=bg, outline="")
+        self.preview.create_rectangle(10, 10, w - 10, 64, fill=card, outline="")
+        self.preview.create_rectangle(10, 10, 16, 64, fill=accent, outline="")
+        self.preview.create_text(28, 26, text="Alerts for your area", anchor="w",
+                                 font=theme.font(9, "bold"), fill=self.values["text"])
+        self.preview.create_text(28, 46, text="Secondary line of text", anchor="w",
+                                 font=theme.font(8), fill=self.values["muted"])
+        self.preview.create_rectangle(10, 60, w - 10, 64, fill=accent, outline="")
+        ratio = theme.contrast(self.values["text"], self.values["card"])
+        self.hint.config(
+            text="" if ratio >= 3.0 else
+            "Low contrast. The app will adjust the text colour so you can read it.")
+
+    def _save(self):
+        self.grab_release()
+        self.destroy()
+        self.on_saved(dict(self.values))
+
+
+class ToneDialog(tk.Toplevel):
+    """Pick any built-in emergency tone, or go back to the country default."""
+
+    def __init__(self, app, on_done):
+        super().__init__(app)
+        self.app = app
+        self.on_done = on_done
+        self.title(i18n.t("settings.choose_tone"))
+        self.configure(bg=theme.BG)
+        self.resizable(False, False)
+        self.transient(app)
+        self.grab_set()
+        self.geometry("540x600")
+
+        head = tk.Frame(self, bg=theme.BG)
+        head.pack(fill="x", padx=18, pady=(16, 8))
+        label(head, i18n.t("settings.choose_tone"), 13, "bold", theme.TEXT).pack(anchor="w")
+        label(head, "Each pattern is generated locally. No audio files are downloaded.",
+              8, fg=theme.MUTED, bg=theme.BG).pack(anchor="w", pady=(2, 0))
+
+        code = sounds.effective_tone_country(self.app.settings)
+        auto = tk.Frame(self, bg=theme.CARD)
+        auto.pack(fill="x", padx=18, pady=(4, 8))
+        ainfo = tk.Frame(auto, bg=theme.CARD)
+        ainfo.pack(side="left", fill="x", expand=True, padx=12, pady=8)
+        label(ainfo, i18n.t("settings.tone_auto"), 9, "bold", theme.TEXT,
+              bg=theme.CARD).pack(anchor="w")
+        label(ainfo, f"{code or 'Generic'} · {sounds.tone_style(code)}", 8, fg=theme.MUTED,
+              bg=theme.CARD).pack(anchor="w")
+        PillButton(auto, i18n.t("common.use"), command=lambda: self._use(""), height=28,
+                   width=68, variant="soft", font=theme.font(8, "bold")).pack(side="right", padx=10)
+
+        scroll = ScrollFrame(self, bg=theme.BG)
+        scroll.pack(fill="both", expand=True, padx=18)
+        for option in sounds.tone_options():
+            row = tk.Frame(scroll.inner, bg=theme.CARD)
+            row.pack(fill="x", pady=2)
+            info = tk.Frame(row, bg=theme.CARD)
+            info.pack(side="left", fill="x", expand=True, padx=12, pady=7)
+            label(info, option["label"], 9, "bold", theme.TEXT, bg=theme.CARD).pack(anchor="w")
+            label(info, f"Example: {option['code']}", 8, fg=theme.MUTED,
+                  bg=theme.CARD).pack(anchor="w")
+            PillButton(row, i18n.t("common.use"),
+                       command=lambda c=option["code"]: self._use(c), height=28,
+                       width=64, variant="soft",
+                       font=theme.font(8, "bold")).pack(side="right", padx=8)
+            PillButton(row, i18n.t("common.play"),
+                       command=lambda c=option["code"]: self._play(c), height=28,
+                       width=64, variant="ghost",
+                       font=theme.font(8)).pack(side="right")
+
+        footer = tk.Frame(self, bg=theme.BG)
+        footer.pack(fill="x", padx=18, pady=12)
+        PillButton(footer, i18n.t("common.close"), command=self._close, height=32,
+                   variant="ghost", font=theme.font(9)).pack(side="right")
+        self.update_idletasks()
+        x = app.winfo_rootx() + (app.winfo_width() - self.winfo_width()) // 2
+        y = app.winfo_rooty() + (app.winfo_height() - self.winfo_height()) // 2
+        self.geometry(f"+{max(0, x)}+{max(0, y)}")
+
+    def _play(self, code):
+        seed = code or sounds.effective_tone_country(self.app.settings) or "XX"
+        path = sounds.emergency_tone(seed)
+        if path:
+            sounds.player().play_file(path, volume=int(self.app.settings.get("sound_volume", 85)))
+
+    def _use(self, code):
+        self.app.settings.set("tone_override", code)
+        self.app.settings.save()
+        self.on_done()
+        self._close()
+
+    def _close(self):
+        try:
+            self.grab_release()
+            self.destroy()
+        except tk.TclError:
+            pass
+
+
+class SettingsPage(tk.Frame):
+    def __init__(self, master, app):
+        super().__init__(master, bg=theme.BG)
+        self.app = app
+        self.grid_columnconfigure(0, weight=1)
+        self.grid_rowconfigure(0, weight=1)
+        self.results = []
+
+        head = tk.Frame(self, bg=theme.BG)
+        head.grid(row=0, column=0, sticky="nsew")
+        head.grid_columnconfigure(0, weight=1)
+        head.grid_rowconfigure(1, weight=1)
+        titlebar = tk.Frame(head, bg=theme.BG)
+        titlebar.grid(row=0, column=0, sticky="ew", pady=(0, 10))
+        label(titlebar, i18n.t("settings.title"), 16, "bold", theme.TEXT).pack(side="left")
+        self.version_chip = Chip(titlebar, f"v{config.VERSION}", theme.ACCENT, bg=theme.BG)
+        self.version_chip.pack(side="left", padx=10)
+        self.status_note = label(titlebar, "", 8, fg=theme.MUTED)
+        self.status_note.pack(side="right")
+
+        self.scroll = ScrollFrame(head, bg=theme.BG)
+        self.scroll.grid(row=1, column=0, sticky="nsew")
+        wrap = self.scroll.inner
+
+        # ---------------- appearance
+        look = Section(wrap, i18n.t("settings.appearance"), "Theme, language and text size",
+                       "sun", theme.ACCENT2)
+        look.pack(fill="x", pady=(0, 12))
+        tiles = tk.Frame(look.content, bg=look.fill)
+        tiles.pack(fill="x")
+        self.theme_tiles = []
+        current = self.app.settings.get("theme", "graphite")
+        for key in theme.THEME_ORDER:
+            tile = ThemeTile(tiles, key, theme.PALETTES[key]["label"], self._pick_theme,
+                             selected=(key == current), bg=look.fill)
+            tile.pack(side="left", padx=(0, 6))
+            self.theme_tiles.append(tile)
+        custom = ThemeTile(tiles, "custom", "Custom", self._pick_theme,
+                           selected=(current == "custom"), bg=look.fill)
+        custom.pack(side="left")
+        self.theme_tiles.append(custom)
+        note_row = tk.Frame(look.content, bg=look.fill)
+        note_row.pack(fill="x", pady=(8, 0))
+        label(note_row, i18n.t("settings.custom_note"), 8,
+              fg=theme.MUTED, bg=look.fill).pack(side="left")
+        PillButton(note_row, "Edit custom…", command=self._open_custom, height=28,
+                   variant="ghost", font=theme.font(8, "bold")).pack(side="right")
+        self.language_seg = self._segment_row(
+            look, i18n.t("settings.language"),
+            [(code, name) for code, name in i18n.LANGUAGES],
+            i18n.language(), self._set_language)
+        self.text_seg = self._segment_row(
+            look, i18n.t("settings.text_size"),
+            [("1.0", "100%"), ("1.25", "125%"), ("1.5", "150%")],
+            str(theme.font_scale()), self._set_text_scale)
+
+        # ---------------- location
+        loc = Section(wrap, i18n.t("settings.location"), "Any place on Earth", "pin")
+        loc.pack(fill="x", pady=(0, 12))
+        row = tk.Frame(loc.content, bg=loc.fill)
+        row.pack(fill="x")
+        self.search_var = tk.StringVar()
+        self.entry = StyledEntry(row, textvariable=self.search_var, icon="search", height=40)
+        self.entry.pack(side="left", fill="x", expand=True)
+        self.entry.entry.bind("<Return>", lambda e: self.do_search())
+        search_btn = PillButton(row, i18n.t("settings.search"), command=self.do_search,
+                                height=38, width=96,
+                                font=theme.font(9, "bold"))
+        search_btn.pack(side="left", padx=(8, 0))
+        detect = PillButton(row, i18n.t("settings.detect"), command=self.detect,
+                            height=38, width=96, variant="soft",
+                            font=theme.font(9, "bold"))
+        detect.pack(side="left", padx=(8, 0))
+
+        self.current_line = label(loc.content, "", 9, fg=theme.TEXT_SOFT, bg=loc.fill)
+        self.current_line.pack(anchor="w", pady=(10, 0))
+        self.results_box = tk.Frame(loc.content, bg=loc.fill)
+        self.results_box.pack(fill="x", pady=(6, 0))
+
+        # ---------------- places
+        places = Section(wrap, i18n.t("settings.places"), i18n.t("settings.place_hint"),
+                        "pin", theme.ACCENT2)
+        places.pack(fill="x", pady=(0, 12))
+        self.places_section = places
+        self.places_fill = places.fill
+        self.places_box = tk.Frame(places.content, bg=places.fill)
+        self.places_box.pack(fill="x")
+        self._render_places()
+
+        # ---------------- units
+        units = Section(wrap, i18n.t("settings.units"), "", "forecast", "#B98CFF")
+        units.pack(fill="x", pady=(0, 12))
+        self.temp_seg = self._segment_row(units, "Temperature", [
+            ("c", "°C"), ("f", "°F")], self.app.settings.temp_unit(), self._set_temp_unit)
+        self.wind_seg = self._segment_row(units, "Wind speed", [
+            ("kmh", "km/h"), ("mph", "mph"), ("ms", "m/s"), ("kn", "kn")],
+            self.app.settings.wind_unit(), self._set_wind_unit)
+        self.pressure_seg = self._segment_row(units, "Pressure", [
+            ("hpa", "hPa"), ("inhg", "inHg"), ("mmhg", "mmHg")],
+            self.app.settings.pressure_unit(), self._set_pressure_unit)
+
+        # ---------------- refresh
+        refresh = Section(wrap, i18n.t("settings.refresh"),
+                          "How often to check the weather and alerts", "refresh", "#5FD3C4")
+        refresh.pack(fill="x", pady=(0, 12))
+        self.refresh_seg = self._segment_row(
+            refresh, "Interval", [(str(m), f"{m} min") for m in config.REFRESH_CHOICES],
+            str(self.app.settings.get("refresh_minutes", 5)), self._set_refresh)
+        self.refresh_note = label(refresh.content, "", 8, fg=theme.MUTED, bg=refresh.fill)
+        self.refresh_note.pack(anchor="w", pady=(6, 0))
+
+        # ---------------- notifications
+        notif = Section(wrap, i18n.t("settings.notifications"),
+                        "Toasts appear even when the app is hidden", "bell", theme.WARN)
+        notif.pack(fill="x", pady=(0, 12))
+        self.notif_section = notif
+        self.notify_toggle = self._toggle_row(notif, "Show Windows notifications",
+                                              self.app.settings.get("notifications", True),
+                                              self._set_notifications)
+        self.official_toggle = self._toggle_row(notif, "Official warnings (NWS, GDACS)",
+                                                self.app.settings.get("notify_official", True),
+                                                lambda v: self._set_flag("notify_official", v))
+        self.derived_toggle = self._toggle_row(notif, "Forecast alerts (worldwide)",
+                                               self.app.settings.get("notify_derived", True),
+                                               lambda v: self._set_flag("notify_derived", v))
+        sev_row = tk.Frame(notif.content, bg=notif.fill)
+        sev_row.pack(fill="x", pady=(8, 0))
+        label(sev_row, "Minimum severity", 9, fg=theme.TEXT_SOFT, bg=notif.fill).pack(side="left")
+        self.sev_seg = Segmented(sev_row, [("minor", "All"), ("moderate", "Moderate+"),
+                                           ("severe", "Severe+"), ("extreme", "Extreme")],
+                                 self.app.settings.get("notify_min_severity", "minor"),
+                                 self._set_min_severity, bg=notif.fill, height=30,
+                                 font=theme.font(8, "bold"))
+        self.sev_seg.pack(side="right")
+        test_row = tk.Frame(notif.content, bg=notif.fill)
+        test_row.pack(fill="x", pady=(10, 0))
+        PillButton(test_row, i18n.t("settings.send_test"), command=self._test,
+                   height=32, variant="soft", font=theme.font(8, "bold")).pack(side="left")
+
+        type_head = tk.Frame(notif.content, bg=notif.fill)
+        type_head.pack(fill="x", pady=(12, 2))
+        label(type_head, i18n.t("notify.types"), 8, "bold", theme.MUTED,
+              bg=notif.fill).pack(side="left")
+        types = self.app.settings.get("notify_types", {}) or {}
+        grid = tk.Frame(notif.content, bg=notif.fill)
+        grid.pack(fill="x")
+        for idx, cat in enumerate(config.NOTIFY_CATEGORIES):
+            cell = tk.Frame(grid, bg=notif.fill)
+            cell.grid(row=idx % 9, column=idx // 9, sticky="ew", padx=(0, 20), pady=1)
+            label(cell, config.NOTIFY_LABELS.get(cat, cat), 8, fg=theme.TEXT_SOFT,
+                  bg=notif.fill).pack(side="left")
+            Toggle(cell, types.get(cat, True),
+                   lambda v, k=cat: self._set_notify_type(k, v),
+                   width=36, height=20, bg=notif.fill).pack(side="left", padx=(8, 0))
+        grid.grid_columnconfigure(0, weight=1, uniform="types")
+        grid.grid_columnconfigure(1, weight=1, uniform="types")
+
+        quiet = self.app.settings.get("quiet_hours", {}) or {}
+        quiet_row = tk.Frame(notif.content, bg=notif.fill)
+        quiet_row.pack(fill="x", pady=(12, 0))
+        label(quiet_row, i18n.t("settings.quiet"), 9, "bold", theme.TEXT,
+              bg=notif.fill).pack(side="left")
+        self.quiet_toggle = Toggle(quiet_row, quiet.get("enabled", False),
+                                   self._set_quiet_enabled, bg=notif.fill)
+        self.quiet_toggle.pack(side="left", padx=(8, 0))
+        label(quiet_row, "from", 8, fg=theme.MUTED, bg=notif.fill).pack(side="left", padx=(18, 4))
+        self.quiet_start = self._time_entry(quiet_row, quiet.get("start", "22:00"),
+                                            lambda v: self._save_quiet("start", v,
+                                                                       self.quiet_start))
+        label(quiet_row, "to", 8, fg=theme.MUTED, bg=notif.fill).pack(side="left", padx=4)
+        self.quiet_end = self._time_entry(quiet_row, quiet.get("end", "07:00"),
+                                          lambda v: self._save_quiet("end", v,
+                                                                     self.quiet_end))
+        self.quiet_extreme = Toggle(quiet_row, quiet.get("allow_extreme", True),
+                                    self._set_quiet_extreme, width=36, height=20,
+                                    bg=notif.fill)
+        self.quiet_extreme.pack(side="right")
+        label(quiet_row, i18n.t("settings.allow_extreme"), 8, fg=theme.MUTED,
+              bg=notif.fill).pack(side="right")
+        label(notif.content, i18n.t("settings.quiet_note"), 8, fg=theme.MUTED_DIM,
+              bg=notif.fill).pack(anchor="w", pady=(3, 0))
+
+        brief = self.app.settings.get("briefing", {}) or {}
+        brief_row = tk.Frame(notif.content, bg=notif.fill)
+        brief_row.pack(fill="x", pady=(10, 0))
+        label(brief_row, i18n.t("settings.briefing"), 9, "bold", theme.TEXT,
+              bg=notif.fill).pack(side="left")
+        self.brief_toggle = Toggle(brief_row, brief.get("enabled", False),
+                                   self._set_briefing_enabled, bg=notif.fill)
+        self.brief_toggle.pack(side="left", padx=(8, 0))
+        self.brief_time = self._time_entry(brief_row, brief.get("time", "07:30"),
+                                           self._save_briefing)
+        self.brief_time.pack(side="right")
+        label(notif.content, i18n.t("settings.briefing_note"), 8, fg=theme.MUTED_DIM,
+              bg=notif.fill).pack(anchor="w", pady=(3, 0))
+
+        # ---------------- sounds
+        snd = Section(wrap, "Alert sounds", "Your own .mp3, or the emergency tone of your country",
+                      "sound", "#FFB35C")
+        snd.pack(fill="x", pady=(0, 12))
+        self.sound_section = snd
+        eth = tk.Frame(snd.content, bg=snd.fill)
+        eth.pack(fill="x", pady=(0, 6))
+        label(eth, "Use the country emergency tone for severe alerts", 9, fg=theme.TEXT_SOFT,
+              bg=snd.fill).pack(side="left")
+        self.emergency_toggle = Toggle(eth, self.app.settings.get("emergency_tone", True),
+                                        self._set_emergency, bg=snd.fill)
+        self.emergency_toggle.pack(side="right")
+        tone_row = tk.Frame(snd.content, bg=snd.fill)
+        tone_row.pack(fill="x", pady=(0, 6))
+        label(tone_row, i18n.t("settings.tone_source"), 8, fg=theme.MUTED,
+              bg=snd.fill).pack(side="left")
+        self.tone_note = label(tone_row, "", 8, fg=theme.ACCENT2, bg=snd.fill)
+        self.tone_note.pack(side="left", padx=(8, 0))
+        PillButton(tone_row, i18n.t("settings.choose_tone"), command=self._open_tone,
+                   height=26, variant="ghost", font=theme.font(8, "bold")).pack(side="right")
+        volume = int(self.app.settings.get("sound_volume", 85))
+        volume = min((25, 50, 75, 100), key=lambda v: abs(v - volume))
+        self.app.settings.set("sound_volume", volume)
+        self.app.settings.save()
+        self.volume_seg = self._segment_row(
+            snd, "Volume", [(str(v), f"{v}%") for v in (25, 50, 75, 100)],
+            str(volume), self._set_volume)
+        test_row = tk.Frame(snd.content, bg=snd.fill)
+        test_row.pack(fill="x", pady=(0, 4))
+        PillButton(test_row, "Test emergency tone", command=self._test_emergency, height=28,
+                   variant="ghost", font=theme.font(8, "bold")).pack(side="left")
+        self.emergency_note = label(test_row, "", 8, fg=theme.MUTED, bg=snd.fill)
+        self.emergency_note.pack(side="left", padx=(10, 0))
+        self.sound_rows = []
+        for key in config.SOUND_KEYS:
+            row = SoundRow(snd.content, key, self.app)
+            row.configure(bg=snd.fill)
+            for child in row.winfo_children():
+                child.configure(bg=snd.fill)
+                for sub in child.winfo_children():
+                    if isinstance(sub, tk.Label):
+                        sub.configure(bg=snd.fill)
+            row.pack(fill="x", pady=4)
+            self.sound_rows.append(row)
+
+        # ---------------- windows and app
+        win = Section(wrap, i18n.t("settings.windows"), "", "settings", "#5FD3C4")
+        win.pack(fill="x", pady=(0, 12))
+        self.win_section = win
+        self.autostart_toggle = self._toggle_row(
+            win, i18n.t("settings.autostart"), autostart.enabled(), self._set_autostart)
+        self.mini_toggle = self._toggle_row(
+            win, i18n.t("settings.mini"),
+            bool((self.app.settings.get("mini", {}) or {}).get("on")), self._set_mini)
+        up_row = tk.Frame(win.content, bg=win.fill)
+        up_row.pack(fill="x", pady=(8, 0))
+        label(up_row, i18n.t("settings.updates"), 9, "bold", theme.TEXT,
+              bg=win.fill).pack(side="left")
+        self.update_toggle = Toggle(up_row,
+                                    bool((self.app.settings.get("updates", {}) or {}).get("check", True)),
+                                    self._set_update_check, bg=win.fill)
+        self.update_toggle.pack(side="left", padx=(8, 0))
+        PillButton(up_row, i18n.t("update.check"), command=self._check_updates, height=30,
+                   variant="soft", font=theme.font(8, "bold")).pack(side="right")
+        self.update_note = label(win.content, "", 8, fg=theme.MUTED, bg=win.fill)
+        self.update_note.pack(anchor="w", pady=(4, 0))
+        self.update_link = tk.Label(win.content, text=i18n.t("update.open"),
+                                    font=theme.font(8, "bold"), fg=theme.ACCENT, bg=win.fill,
+                                    cursor="hand2")
+        self.update_link.bind("<Button-1>", self._open_release)
+        label(win.content, i18n.t("settings.update_note"), 8, fg=theme.MUTED_DIM,
+              bg=win.fill).pack(anchor="w", pady=(2, 0))
+        snooze_row = tk.Frame(win.content, bg=win.fill)
+        snooze_row.pack(fill="x", pady=(8, 0))
+        PillButton(snooze_row, i18n.t("tray.snooze"), command=lambda: self.app.snooze(3600),
+                   height=30, variant="ghost", font=theme.font(8, "bold")).pack(side="left")
+
+        # ---------------- about
+        about = Section(wrap, i18n.t("settings.about"), "100% free, no account, no key", "shield", theme.OK)
+        about.pack(fill="x", pady=(0, 12))
+        for line in config.SOURCE_LINES:
+            label(about.content, "· " + line, 8, fg=theme.MUTED, bg=about.fill,
+                  justify="left").pack(anchor="w", pady=1)
+        btn_row = tk.Frame(about.content, bg=about.fill)
+        btn_row.pack(fill="x", pady=(10, 0))
+        PillButton(btn_row, i18n.t("settings.open_folder"), command=self._open_folder, height=30,
+                   variant="ghost", font=theme.font(8, "bold")).pack(side="left")
+        PillButton(btn_row, i18n.t("settings.whats_new"),
+                   command=lambda: self.app.go_to("changelog"), height=30,
+                   variant="ghost", font=theme.font(8, "bold")).pack(side="left", padx=8)
+        PillButton(btn_row, i18n.t("settings.run_setup"), command=self._rerun_setup, height=30,
+                   variant="ghost", font=theme.font(8, "bold")).pack(side="right")
+        data_row = tk.Frame(about.content, bg=about.fill)
+        data_row.pack(fill="x", pady=(8, 0))
+        PillButton(data_row, i18n.t("settings.export"), command=self._export_settings,
+                   height=30, variant="ghost", font=theme.font(8, "bold")).pack(side="left")
+        PillButton(data_row, i18n.t("settings.import"), command=self._import_settings,
+                   height=30, variant="ghost", font=theme.font(8, "bold")).pack(side="left", padx=8)
+        PillButton(data_row, i18n.t("settings.reset"), command=self._reset_app,
+                   height=30, variant="danger", font=theme.font(8, "bold")).pack(side="right")
+        label(about.content, f"Version {config.VERSION} · built {config.BUILD_DATE} · "
+                             f"data folder {config.DATA_DIR}", 7, fg=theme.MUTED_DIM,
+              bg=about.fill).pack(anchor="w", pady=(8, 0))
+
+        self.refresh_ui()
+        self.after(300, self.scroll.bind_children_wheel)
+
+    # ------------------------------------------------------------------ helpers
+    def _segment_row(self, section, title, options, value, command):
+        row = tk.Frame(section.content, bg=section.fill)
+        row.pack(fill="x", pady=4)
+        label(row, title, 9, fg=theme.TEXT_SOFT, bg=section.fill).pack(side="left")
+        seg = Segmented(row, options, value, command, bg=section.fill, height=30,
+                        font=theme.font(8, "bold"))
+        seg.pack(side="right")
+        return seg
+
+    def _toggle_row(self, section, title, value, command):
+        row = tk.Frame(section.content, bg=section.fill)
+        row.pack(fill="x", pady=4)
+        label(row, title, 9, fg=theme.TEXT_SOFT, bg=section.fill).pack(side="left")
+        toggle = Toggle(row, value, command, bg=section.fill)
+        toggle.pack(side="right")
+        return toggle
+
+    # ------------------------------------------------------------------ actions
+    def _set_temp_unit(self, value):
+        self.app.settings.set("units.temp", value)
+        self.app.settings.save()
+        self.app._broadcast()
+
+    def _set_wind_unit(self, value):
+        self.app.settings.set("units.wind", value)
+        self.app.settings.save()
+        self.app._broadcast()
+
+    def _set_pressure_unit(self, value):
+        self.app.settings.set("units.pressure", value)
+        self.app.settings.save()
+        self.app._broadcast()
+
+    def _set_refresh(self, value):
+        self.app.settings.set("refresh_minutes", int(value))
+        self.app.settings.save()
+        self.app.next_refresh_at = time.time() + self.app.settings.refresh_seconds()
+        self.refresh_ui()
+
+    def _set_notifications(self, value):
+        self.app.settings.set("notifications", value)
+        self.app.settings.save()
+
+    def _set_flag(self, key, value):
+        self.app.settings.set(key, value)
+        self.app.settings.save()
+
+    def _set_min_severity(self, value):
+        self.app.settings.set("notify_min_severity", value)
+        self.app.settings.save()
+
+    def _pick_theme(self, key):
+        if key == "custom":
+            self._open_custom()
+            return
+        self.app.apply_theme(key)
+
+    def _open_custom(self):
+        CustomThemeDialog(self.app, lambda custom: self.app.apply_theme("custom", custom))
+
+    def _set_volume(self, value):
+        self.app.settings.set("sound_volume", int(value))
+        self.app.settings.save()
+        code = sounds.effective_tone_country(self.app.settings)
+        path = sounds.resolve_sound("flood", self.app.settings)
+        if path:
+            sounds.player().play_file(path, volume=int(value))
+        self.emergency_note.config(text=f"Volume {value}% · tone {code or 'generic'}",
+                                   fg=theme.ACCENT2)
+
+    def _set_emergency(self, value):
+        self.app.settings.set("emergency_tone", bool(value))
+        self.app.settings.save()
+        self._update_emergency_note()
+        for row in self.sound_rows:
+            row.update_status()
+
+    def _test_emergency(self):
+        # Same chain as a real alert: your file, then the country tone, then the built-in tone.
+        path = sounds.resolve_sound("flood", self.app.settings)
+        if path is None:
+            self.emergency_note.config(text="Sound is off - turn it on first.", fg=theme.WARN)
+            return
+        played = sounds.player().play_file(
+            path, volume=int(self.app.settings.get("sound_volume", 85)))
+        if path.name.startswith("emergency_"):
+            code = sounds.effective_tone_country(self.app.settings)
+            text = (f"Playing the country tone: {sounds.tone_style(code)}" if code
+                    else "Playing the generic tone (no place set)")
+        elif path.name.startswith("user_"):
+            text = "Playing your own Flash Flood file"
+        else:
+            text = "Playing the built-in tone (country tone is off)"
+        self.emergency_note.config(text=text if played else "The sound did not start.",
+                                   fg=theme.OK if played else theme.WARN)
+
+    def _update_emergency_note(self):
+        code = sounds.effective_tone_country(self.app.settings)
+        override = str(self.app.settings.get("tone_override", "") or "").upper()
+        on = self.app.settings.get("emergency_tone", True)
+        if not on:
+            text = "Off - built-in tones are used"
+        elif not code:
+            text = "Generic tone (no place set)"
+        else:
+            text = f"Tone: {code} · {sounds.tone_style(code)}"
+            if override:
+                text += " (custom)"
+        self.emergency_note.config(text=text, fg=theme.ACCENT2 if on else theme.MUTED)
+        if hasattr(self, "tone_note"):
+            self._update_tone_note()
+
+    def _test(self):
+        ok, _ = toasts.show_toast_verbose(
+            "Test notification",
+            "Weather Alert Monitor can show Windows alerts. This is a test.")
+        toast_note = "" if ok else "Toast blocked by Windows · "
+        if not self.app.settings.get("sound_enabled", True):
+            self.status_note.config(text=toast_note + "sound is off (press the speaker button)",
+                                    fg=theme.WARN)
+            return
+        code = sounds.effective_tone_country(self.app.settings)
+        path = sounds.resolve_sound("flood", self.app.settings)
+        played = sounds.player().play_file(
+            path, volume=int(self.app.settings.get("sound_volume", 85))) if path else False
+        if not played:
+            self.status_note.config(text=toast_note + "the sound did not start", fg=theme.WARN)
+            return
+        if path.name.startswith("emergency_"):
+            sound_label = f"emergency tone ({code or 'generic'})"
+        elif path.name.startswith("user_"):
+            sound_label = "your flood file"
+        else:
+            sound_label = "built-in chime"
+        volume = int(self.app.settings.get("sound_volume", 85))
+        self.status_note.config(text=f"{toast_note}playing {sound_label} at {volume}%",
+                                fg=theme.OK if ok else theme.WARN)
+
+    # ------------------------------------------------------------ new settings
+    def _set_language(self, value):
+        self.app.set_language(value)
+
+    def _set_text_scale(self, value):
+        self.app.set_text_scale(float(value))
+
+    def _render_places(self):
+        for child in self.places_box.winfo_children():
+            child.destroy()
+        active = self.app.settings.place_key(self.app.settings.place)
+        places = self.app.settings.places
+        if not places:
+            label(self.places_box, "No place yet. Search above to add one.", 8,
+                  fg=theme.MUTED, bg=self.places_fill).pack(anchor="w")
+            return
+        for place in places:
+            key = self.app.settings.place_key(place)
+            row = tk.Frame(self.places_box, bg=self.places_fill)
+            row.pack(fill="x", pady=2)
+            actions = tk.Frame(row, bg=self.places_fill)
+            actions.pack(side="right")
+            PillButton(actions, i18n.t("common.remove"),
+                       command=lambda k=key: self._remove_place(k), height=26,
+                       variant="ghost", font=theme.font(8)).pack(side="right")
+            if key == active:
+                Chip(actions, i18n.t("place.active"), theme.OK, bg=self.places_fill,
+                     height=22).pack(side="right", padx=6)
+            else:
+                PillButton(actions, i18n.t("place.use"),
+                           command=lambda k=key: self._use_place(k), height=26,
+                           variant="soft", font=theme.font(8, "bold")).pack(side="right", padx=6)
+            info = tk.Frame(row, bg=self.places_fill)
+            info.pack(side="left", fill="x", expand=True)
+            label(info, place.get("name") or "Place", 9, "bold", theme.TEXT,
+                  bg=self.places_fill).pack(anchor="w")
+            detail = ", ".join(p for p in (place.get("admin1"), place.get("country")) if p)
+            label(info, detail or "—", 8, fg=theme.MUTED, bg=self.places_fill).pack(anchor="w")
+
+    def _use_place(self, key):
+        self.app.switch_place(key)
+        self._render_places()
+        self.refresh_ui()
+
+    def _remove_place(self, key):
+        self.app.settings.remove_place(key)
+        self.app.settings.save()
+        self._render_places()
+        self.refresh_ui()
+        place = self.app.settings.place
+        if place.get("lat") is not None:
+            self.app.set_place(place)
+        else:
+            self.app.weather = None
+            self.app.alerts = []
+            self.app.place_data = {}
+            self.app._update_clock()
+            self.app._broadcast()
+
+    def _set_notify_type(self, category, value):
+        types = dict(self.app.settings.get("notify_types", {}) or {})
+        types[category] = bool(value)
+        self.app.settings.set("notify_types", types)
+        self.app.settings.save()
+
+    def _time_entry(self, parent, value, on_save):
+        var = tk.StringVar(value=str(value))
+        entry = tk.Entry(parent, textvariable=var, width=5, bd=0, relief="flat",
+                         bg=theme.CARD_HI, fg=theme.TEXT, insertbackground=theme.ACCENT,
+                         font=theme.font(9), justify="center")
+        entry.pack(side="left")
+        entry.bind("<FocusOut>", lambda e: on_save(var.get()))
+        entry.bind("<Return>", lambda e: on_save(var.get()))
+        return entry
+
+    @staticmethod
+    def _parse_time(text):
+        try:
+            parts = str(text).strip().split(":")
+            if len(parts) != 2:
+                return None
+            hour, minute = int(parts[0]), int(parts[1])
+            if 0 <= hour < 24 and 0 <= minute < 60:
+                return f"{hour:02d}:{minute:02d}"
+        except (TypeError, ValueError):
+            return None
+        return None
+
+    def _save_quiet(self, key, text, entry):
+        rule = dict(self.app.settings.get("quiet_hours", {}) or {})
+        clean = self._parse_time(text)
+        if clean is None:
+            entry.delete(0, "end")
+            entry.insert(0, rule.get(key, "22:00"))
+            return
+        rule[key] = clean
+        self.app.settings.set("quiet_hours", rule)
+        self.app.settings.save()
+
+    def _set_quiet_enabled(self, value):
+        rule = dict(self.app.settings.get("quiet_hours", {}) or {})
+        rule["enabled"] = bool(value)
+        self.app.settings.set("quiet_hours", rule)
+        self.app.settings.save()
+
+    def _set_quiet_extreme(self, value):
+        rule = dict(self.app.settings.get("quiet_hours", {}) or {})
+        rule["allow_extreme"] = bool(value)
+        self.app.settings.set("quiet_hours", rule)
+        self.app.settings.save()
+
+    def _set_briefing_enabled(self, value):
+        rule = dict(self.app.settings.get("briefing", {}) or {})
+        rule["enabled"] = bool(value)
+        self.app.settings.set("briefing", rule)
+        self.app.settings.save()
+
+    def _save_briefing(self, text):
+        rule = dict(self.app.settings.get("briefing", {}) or {})
+        clean = self._parse_time(text)
+        if clean is None:
+            self.brief_time.delete(0, "end")
+            self.brief_time.insert(0, rule.get("time", "07:30"))
+            return
+        rule["time"] = clean
+        self.app.settings.set("briefing", rule)
+        self.app.settings.save()
+
+    def _open_tone(self):
+        ToneDialog(self.app, self._after_tone)
+
+    def _after_tone(self):
+        self._update_tone_note()
+        for row in self.sound_rows:
+            row.update_status()
+        self._update_emergency_note()
+
+    def _update_tone_note(self):
+        if not hasattr(self, "tone_note"):
+            return
+        override = str(self.app.settings.get("tone_override", "") or "").upper()
+        code = sounds.effective_tone_country(self.app.settings)
+        if not code:
+            text = "Generic tone (no place set)"
+        else:
+            mode = f"{override} (custom)" if override else "Auto"
+            text = f"{mode} · {sounds.tone_style(code)}"
+        self.tone_note.config(text=text)
+
+    def _set_autostart(self, value):
+        ok = autostart.set_enabled(bool(value))
+        self.app.settings.set("autostart", bool(value) if ok else False)
+        self.app.settings.save()
+        if not ok:
+            self.autostart_toggle.set(False)
+            self.status_note.config(text="Windows did not accept the start entry.",
+                                    fg=theme.WARN)
+
+    def _set_mini(self, value):
+        on = bool((self.app.settings.get("mini", {}) or {}).get("on"))
+        if bool(value) != on:
+            self.app.toggle_mini()
+
+    def _set_update_check(self, value):
+        updates = dict(self.app.settings.get("updates", {}) or {})
+        updates["check"] = bool(value)
+        self.app.settings.set("updates", updates)
+        self.app.settings.save()
+
+    def _check_updates(self):
+        self.update_note.config(text="Checking...", fg=theme.MUTED)
+        self.update_link.pack_forget()
+        threading.Thread(target=self._update_worker, daemon=True).start()
+
+    def _update_worker(self):
+        result = updater.check()
+        self.after(0, lambda: self._show_update(result))
+
+    def _show_update(self, result):
+        if not result.get("ok"):
+            self.update_note.config(text=i18n.t("update.failed"), fg=theme.WARN)
+            return
+        if result.get("newer"):
+            self.update_note.config(text=i18n.t("update.found", version=result.get("version")),
+                                    fg=theme.ACCENT)
+            self._release_url = result.get("url") or config.GITHUB_URL
+            self.update_link.pack(anchor="w", pady=(2, 0))
+        else:
+            self.update_note.config(text=i18n.t("update.none", version=config.VERSION),
+                                    fg=theme.OK)
+
+    def _open_release(self, _event=None):
+        try:
+            webbrowser.open(getattr(self, "_release_url", "") or config.GITHUB_URL)
+        except Exception:
+            pass
+
+    def _export_settings(self):
+        path = filedialog.asksaveasfilename(
+            parent=self, title=i18n.t("settings.export"), defaultextension=".json",
+            initialfile="weather-monitor-settings.json",
+            filetypes=[("JSON", "*.json"), ("All files", "*.*")])
+        if not path:
+            return
+        try:
+            Path(path).write_text(json.dumps(self.app.settings.data, indent=2,
+                                             ensure_ascii=False), encoding="utf-8")
+            self.status_note.config(text=i18n.t("settings.exported"), fg=theme.OK)
+        except OSError as exc:
+            self.status_note.config(text=str(exc), fg=theme.EXTREME)
+
+    def _import_settings(self):
+        path = filedialog.askopenfilename(
+            parent=self, title=i18n.t("settings.import"),
+            filetypes=[("JSON", "*.json"), ("All files", "*.*")])
+        if not path:
+            return
+        try:
+            data = json.loads(Path(path).read_text(encoding="utf-8"))
+            if not isinstance(data, dict):
+                raise ValueError("not a settings file")
+        except (OSError, ValueError) as exc:
+            messagebox.showerror(i18n.t("settings.import"), str(exc), parent=self)
+            return
+        self.app.settings.data = _merge(config.DEFAULT_SETTINGS, data)
+        self.app.settings.save()
+        i18n.set_language(self.app.settings.get("language", "en"))
+        theme.set_font_scale(self.app.settings.get("text_scale", 1.0))
+        theme.apply(self.app.settings.get("theme", "graphite"),
+                    self.app.settings.get("theme_custom", {}) or {})
+        messagebox.showinfo(i18n.t("settings.import"), i18n.t("settings.imported"), parent=self)
+        self.app.rebuild_shell("settings")
+
+    def _reset_app(self):
+        if not messagebox.askyesno(i18n.t("settings.reset"), i18n.t("settings.reset_ask"),
+                                   parent=self):
+            return
+        app = self.app
+        app._closing = True
+        try:
+            app.settings.path.unlink(missing_ok=True)
+        except OSError:
+            pass
+        clear_history()
+        shutil.rmtree(config.SOUND_DIR, ignore_errors=True)
+        shutil.rmtree(config.CACHE_DIR, ignore_errors=True)
+        for folder in (config.SOUND_DIR, config.CACHE_DIR, config.TILE_DIR, config.LOG_DIR):
+            try:
+                folder.mkdir(parents=True, exist_ok=True)
+            except OSError:
+                pass
+        try:
+            if app.tray is not None:
+                app.tray.stop()
+        except Exception:
+            pass
+        app.sound_player_stop()
+        cmd = [sys.executable] if getattr(sys, "frozen", False) else [sys.executable, *sys.argv]
+        try:
+            subprocess.Popen(cmd)
+        except OSError:
+            pass
+        app.destroy()
+
+    def _open_folder(self):
+        try:
+            os.startfile(str(config.DATA_DIR))
+        except Exception:
+            pass
+
+    def _rerun_setup(self):
+        self.app.settings.set("setup_complete", False)
+        self.app.settings.save()
+        if self.app.shell:
+            self.app.shell.destroy()
+            self.app.shell = None
+        self.app.pages.clear()
+        self.app.current_page = None
+        self.app.show_welcome()
+
+    # ------------------------------------------------------------------ search
+    def do_search(self):
+        query = self.search_var.get().strip()
+        if len(query) < 2:
+            self._show_results([], "Type at least 2 letters.")
+            return
+        self._show_results([], f"Searching for “{query}”…")
+        threading.Thread(target=self._search_worker, args=(query,), daemon=True).start()
+
+    def _search_worker(self, query):
+        try:
+            results = api.geocode(query, count=6)
+        except Exception:
+            results = []
+        self.after(0, lambda: self._show_results(results, "No place found. Try a city name."))
+
+    def detect(self):
+        self._show_results([], "Finding your location…")
+        threading.Thread(target=self._detect_worker, daemon=True).start()
+
+    def _detect_worker(self):
+        place = api.locate_by_ip()
+        self.after(0, lambda: self._detected(place))
+
+    def _detected(self, place):
+        if not place:
+            self._show_results([], "Could not detect your location. Search for a city instead.")
+            return
+        self.results_box.pack_forget()
+        self._apply_place(place)
+
+    def _show_results(self, results, message=""):
+        for child in self.results_box.winfo_children():
+            child.destroy()
+        if message and not results:
+            label(self.results_box, message, 8, fg=theme.MUTED,
+                  bg=self.results_box["bg"]).pack(anchor="w")
+        for place in results:
+            row = ResultRow(self.results_box, place, self._apply_place)
+            row.pack(fill="x", pady=1)
+
+    def _apply_place(self, place):
+        self.app.set_place(place)
+        self.search_var.set("")
+        for child in self.results_box.winfo_children():
+            child.destroy()
+        self.refresh_ui()
+
+    def refresh_ui(self):
+        place = self.app.settings.place
+        if place.get("name"):
+            detail = ", ".join([p for p in (place.get("admin1"), place.get("country")) if p])
+            self.current_line.config(
+                text=f"Monitoring {place['name']}" + (f" ({detail})" if detail else "")
+                     + f"  ·  {place['lat']:.3f}, {place['lon']:.3f}"
+            )
+        else:
+            self.current_line.config(text="No location selected yet.")
+        minutes = self.app.settings.get("refresh_minutes", 5)
+        self.refresh_note.config(
+            text=f"Alerts are checked every {minutes} minutes. A check also runs when you press F5."
+        )
+        self._update_emergency_note()
+        self._update_tone_note()
+        self._render_places()
+
+    def on_show(self):
+        self.refresh_ui()
+
+    def on_hide(self):
+        pass
+
+    def on_place_changed(self):
+        self.refresh_ui()
+
+    def refresh_data(self):
+        self.refresh_ui()

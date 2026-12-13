@@ -1,0 +1,249 @@
+"""Alerts page: every alert, with control over Windows notifications."""
+from __future__ import annotations
+
+import time
+import tkinter as tk
+
+from .. import i18n, theme, toasts
+from ..alerts import SOUND_FOR_CATEGORY
+from ..store import load_history
+from ..utils import human_time_ago, mix, truncate
+from . import paint
+from .icons import draw_icon
+from .widgets import (Chip, IconButton, PillButton, RoundCard, ScrollFrame, Segmented,
+                      Toggle, label)
+
+
+class AlertCard(tk.Frame):
+    def __init__(self, master, alert, bg=theme.CARD):
+        super().__init__(master, bg=bg)
+        self.alert = alert
+        self.bg = bg
+        self.expanded = False
+        color = theme.SEVERITY_COLOR.get(alert.severity, theme.WARN)
+        self.color = color
+
+        self.top = tk.Frame(self, bg=bg)
+        self.top.pack(fill="x", padx=14, pady=(12, 10))
+        self.stripe = tk.Frame(self.top, bg=color, width=4, height=44)
+        self.stripe.pack(side="left", fill="y", padx=(0, 12))
+        self.stripe.pack_propagate(False)
+        icon = tk.Canvas(self.top, width=34, height=34, bg=bg, highlightthickness=0, bd=0)
+        icon.pack(side="left", pady=(4, 0))
+        paint.round_rect(icon, 0, 0, 34, 34, 10, fill=mix(color, bg, 0.82), outline="")
+        draw_icon(icon, alert.icon, 17, 17, 19, color, 1.8)
+        text = tk.Frame(self.top, bg=bg)
+        text.pack(side="left", fill="x", expand=True, padx=(10, 0))
+        title = tk.Label(text, text=alert.title, font=theme.font(11, "bold"), fg=theme.TEXT,
+                         bg=bg, anchor="w", justify="left")
+        title.pack(anchor="w")
+        meta = f"{theme.SEVERITY_LABEL.get(alert.severity, '')} · {alert.source}"
+        if alert.onset:
+            meta += f" · {alert.onset.replace('T', ' ')[:16]}"
+        tk.Label(text, text=meta, font=theme.font(8), fg=theme.MUTED, bg=bg,
+                 anchor="w").pack(anchor="w", pady=(2, 0))
+        Chip(self.top, theme.SEVERITY_LABEL.get(alert.severity, "Alert").upper(),
+             color, bg=bg, height=22).pack(side="right", padx=(8, 0))
+        self.more = PillButton(self.top, "Details", command=self.toggle, height=28, variant="ghost",
+                               font=theme.font(8, "bold"))
+        self.more.pack(side="right", padx=(8, 0))
+
+        self.body = tk.Frame(self, bg=bg)
+        self.detail_frames = []
+        self._build_body()
+
+    def _build_body(self):
+        alert = self.alert
+        pad = tk.Frame(self.body, bg=self.bg)
+        pad.pack(fill="x", padx=(30, 16), pady=(0, 12))
+        if alert.headline:
+            l = tk.Label(pad, text=alert.headline, font=theme.font(9, "bold"), fg=theme.TEXT_SOFT,
+                         bg=self.bg, anchor="w", justify="left", wraplength=760)
+            l.pack(anchor="w", pady=(0, 4))
+            self.detail_frames.append(l)
+        if alert.description:
+            l = tk.Label(pad, text=alert.description, font=theme.font(9), fg=theme.MUTED,
+                         bg=self.bg, anchor="w", justify="left", wraplength=760)
+            l.pack(anchor="w", pady=(0, 4))
+            self.detail_frames.append(l)
+        if alert.instruction:
+            l = tk.Label(pad, text="What to do: " + alert.instruction, font=theme.font(9),
+                         fg=theme.TEXT_SOFT, bg=self.bg, anchor="w", justify="left", wraplength=760)
+            l.pack(anchor="w", pady=(0, 6))
+            self.detail_frames.append(l)
+        link = tk.Label(pad, text="Open official source ↗", font=theme.font(8, "bold"),
+                        fg=theme.ACCENT, bg=self.bg, cursor="hand2")
+        link.pack(anchor="w")
+        link.bind("<Button-1>", lambda e: self._open_link())
+        self.detail_frames.append(link)
+
+    def _open_link(self):
+        import webbrowser
+        try:
+            webbrowser.open(self.alert.link or "https://open-meteo.com")
+        except Exception:
+            pass
+
+    def toggle(self):
+        self.expanded = not self.expanded
+        if self.expanded:
+            self.body.pack(fill="x")
+            self.more.set_text("Hide")
+        else:
+            self.body.pack_forget()
+            self.more.set_text("Details")
+
+    def set_wraplength(self, width):
+        for frame in self.detail_frames:
+            try:
+                frame.configure(wraplength=max(240, width))
+            except tk.TclError:
+                pass
+
+
+class AlertsPage(tk.Frame):
+    def __init__(self, master, app):
+        super().__init__(master, bg=theme.BG)
+        self.app = app
+        self.grid_columnconfigure(0, weight=1)
+        self.grid_rowconfigure(2, weight=1)
+        self.cards = []
+        self.filter = "all"
+
+        head = tk.Frame(self, bg=theme.BG)
+        head.grid(row=0, column=0, sticky="ew", pady=(0, 10))
+        label(head, i18n.t("alerts.active"), 16, "bold", theme.TEXT).pack(side="left")
+        self.count_chip = Chip(head, "0 alerts", theme.MUTED, bg=theme.BG)
+        self.count_chip.pack(side="left", padx=10)
+        self.test_btn = PillButton(head, i18n.t("alerts.test"), command=self._test_toast,
+                                   variant="ghost", icon="bell", height=34, font=theme.font(9, "bold"))
+        self.test_btn.pack(side="right")
+
+        controls = RoundCard(self, radius=16, pad=12)
+        controls.grid(row=1, column=0, sticky="ew", pady=(0, 10))
+        row = tk.Frame(controls.body, bg=controls.fill)
+        row.pack(fill="x")
+        label(row, "Windows notifications", 9, "bold", theme.TEXT, bg=controls.fill).pack(side="left")
+        self.toggle_notify = Toggle(row, self.app.settings.get("notifications", True),
+                                    self._set_notify, bg=controls.fill)
+        self.toggle_notify.pack(side="left", padx=(8, 0))
+        label(row, "Alert sounds", 9, "bold", theme.TEXT, bg=controls.fill).pack(side="left", padx=(22, 0))
+        self.toggle_sound = Toggle(row, self.app.settings.get("sound_enabled", True),
+                                   self._set_sound, bg=controls.fill)
+        self.toggle_sound.pack(side="left", padx=(8, 0))
+        self.filter_seg = Segmented(row, [("all", i18n.t("alerts.all")),
+                                          ("severe", i18n.t("alerts.severe")),
+                                          ("official", i18n.t("alerts.official")),
+                                          ("forecast", i18n.t("alerts.forecast"))],
+                                    "all", self._set_filter, bg=controls.fill, height=30,
+                                    font=theme.font(8, "bold"))
+        self.filter_seg.pack(side="right")
+
+        self.scroll = ScrollFrame(self, bg=theme.BG)
+        self.scroll.grid(row=2, column=0, sticky="nsew")
+        self.empty = None
+
+    # ------------------------------------------------------------------
+    def _set_notify(self, value):
+        self.app.settings.set("notifications", value)
+        self.app.settings.save()
+
+    def _set_sound(self, value):
+        self.app.settings.set("sound_enabled", value)
+        self.app.settings.save()
+        self.app.sound_btn.set_icon("sound" if value else "mute")
+
+    def _set_filter(self, value):
+        self.filter = value
+        self._render()
+
+    def _test_toast(self):
+        ok = toasts.show_test_toast()
+        if self.app.overlay is not None:
+            from ..alerts import Alert
+            demo = Alert(id="test", title="Test notification sent" if ok else "Toast test failed",
+                         category="other", severity="moderate", source="Weather Alert Monitor",
+                         headline="This is how your weather alerts will look.", icon="bell")
+            self.app.overlay.show(demo)
+        self.app.play_alert_sound("generic")
+
+    def on_show(self):
+        self.refresh_data()
+
+    def on_hide(self):
+        pass
+
+    def on_place_changed(self):
+        self.refresh_data()
+
+    def refresh_data(self):
+        self._render()
+
+    def _render(self):
+        for card in self.cards:
+            card.destroy()
+        self.cards = []
+        for child in self.scroll.inner.winfo_children():
+            child.destroy()
+        alerts = list(self.app.alerts)
+        if self.filter == "severe":
+            alerts = [a for a in alerts if a.rank >= 2]
+        elif self.filter == "official":
+            alerts = [a for a in alerts if not a.derived]
+        elif self.filter == "forecast":
+            alerts = [a for a in alerts if a.derived]
+        self.count_chip.set(f"{len(alerts)} alert{'s' if len(alerts) != 1 else ''}",
+                            theme.EXTREME if alerts else theme.OK)
+        if not alerts:
+            self._render_empty()
+            self._render_history()
+            return
+        width = max(400, self.scroll.winfo_width() - 40)
+        for alert in alerts:
+            holder = RoundCard(self.scroll.inner, radius=16, pad=10)
+            holder.pack(fill="x", pady=(0, 10))
+            card = AlertCard(holder.body, alert, bg=holder.fill)
+            card.pack(fill="x")
+            card.set_wraplength(width * 0.72)
+            self.cards.append(holder)
+        self.scroll.bind_children_wheel()
+        self._render_history()
+
+    def _render_history(self):
+        rows = load_history(8)
+        if not rows:
+            return
+        holder = RoundCard(self.scroll.inner, radius=16, pad=14)
+        holder.pack(fill="x", pady=(2, 10))
+        label(holder.body, i18n.t("alerts.history"), 9, "bold", theme.MUTED,
+              bg=holder.fill).pack(anchor="w", pady=(0, 6))
+        for row in reversed(rows):
+            line = tk.Frame(holder.body, bg=holder.fill)
+            line.pack(fill="x", pady=2)
+            left = tk.Frame(line, bg=holder.fill)
+            left.pack(side="left", fill="x", expand=True)
+            label(left, truncate(str(row.get("title") or "Alert"), 60), 9, "bold",
+                  theme.TEXT_SOFT, bg=holder.fill).pack(anchor="w")
+            when = human_time_ago(max(0, time.time() - float(row.get("t") or 0)))
+            where = row.get("place") or row.get("source") or ""
+            label(left, f"{where} · {when}", 8, fg=theme.MUTED, bg=holder.fill).pack(anchor="w")
+            color = theme.SEVERITY_COLOR.get(str(row.get("severity")), theme.ACCENT)
+            tk.Label(line, text=theme.SEVERITY_LABEL.get(str(row.get("severity")), ""),
+                     font=theme.font(8, "bold"), fg=color, bg=holder.fill).pack(side="right")
+        self.scroll.bind_children_wheel()
+
+    def _render_empty(self):
+        holder = RoundCard(self.scroll.inner, radius=18, pad=28)
+        holder.pack(fill="x", pady=(0, 10))
+        body = holder.body
+        cv = tk.Canvas(body, height=90, bg=holder.fill, highlightthickness=0, bd=0)
+        cv.pack(fill="x")
+        draw_icon(cv, "shield", 44, 44, 44, theme.OK, 2.0)
+        label(body, "All clear", 15, "bold", theme.TEXT, bg=holder.fill).pack(anchor="w", pady=(4, 2))
+        place = self.app.settings.place.get("name", "your area")
+        label(body, f"No severe weather alerts for {place} right now.", 9, fg=theme.MUTED,
+              bg=holder.fill).pack(anchor="w")
+        label(body, "The monitor checks official warning services and the forecast every "
+                    f"{self.app.settings.get('refresh_minutes', 5)} minutes.", 9, fg=theme.MUTED_DIM,
+              bg=holder.fill, wraplength=700, justify="left").pack(anchor="w", pady=(6, 0))
+        self.cards.append(holder)

@@ -1,0 +1,1114 @@
+"""Main window, navigation, refresh loop and notification dispatch."""
+from __future__ import annotations
+
+import os
+import queue
+import threading
+import time
+import tkinter as tk
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+from . import api, commands, config, i18n, theme, toasts, tray, updater
+from .alerts import build_alerts, filter_for_notifications, in_quiet_hours
+from .mini import MiniWindow
+from .sounds import player as sound_player, probe_duration, resolve_sound
+from .store import JsonCache, Settings, append_history, load_history
+from .ui import paint
+from .ui.anim import Anim
+from .ui.icons import draw_icon
+from .ui.overlay import AlertToast
+from .ui.scene import Spinner
+from .ui.widgets import Chip, IconButton, text_width
+from .utils import clamp, fmt_temp, human_time_ago, mix, short_place
+
+NAV = (
+    ("dashboard", "nav.dashboard", "dashboard"),
+    ("radar", "nav.radar", "radar"),
+    ("forecast", "nav.forecast", "forecast"),
+    ("health", "nav.health", "shield"),
+    ("alerts", "nav.alerts", "alerts"),
+    ("settings", "nav.settings", "settings"),
+    ("changelog", "nav.changelog", "changelog"),
+)
+NAV_KEYS = {item[0] for item in NAV}
+
+
+class NavItem(tk.Canvas):
+    def __init__(self, master, key, title, icon, command, bg=None):
+        bg = bg or theme.SIDEBAR
+        super().__init__(master, bg=bg, height=44, highlightthickness=0, bd=0, width=196)
+        self.key = key
+        self.title = title
+        self.icon = icon
+        self.command = command
+        self.bg = bg
+        self.active = False
+        self.hover = 0.0
+        self.badge = 0
+        self._anim = Anim(self)
+        self.configure(cursor="hand2")
+        self.bind("<Enter>", lambda e: self._hover(True))
+        self.bind("<Leave>", lambda e: self._hover(False))
+        self.bind("<Button-1>", lambda e: command(self.key))
+        self.bind("<Configure>", lambda e: self._draw())
+
+    def set_active(self, active):
+        self.active = active
+        self._draw()
+
+    def set_badge(self, count):
+        if count != self.badge:
+            self.badge = count
+            self._draw()
+
+    def _hover(self, inside):
+        start = self.hover
+        target = 1.0 if inside else 0.0
+        self._anim.tween(150, lambda t: self._frame(start + (target - start) * t))
+
+    def _frame(self, v):
+        self.hover = v
+        self._draw()
+
+    def _draw(self):
+        self.delete("all")
+        w = self.winfo_width() or 196
+        h = 44
+        if self.active:
+            paint.round_rect(self, 0, 0, w, h, 0, fill=mix(theme.ACCENT, theme.SIDEBAR, 0.88),
+                             outline="")
+            paint.round_rect(self, 0, 0, 3, h, 0, fill=theme.ACCENT, outline="")
+        elif self.hover > 0.02:
+            paint.round_rect(self, 0, 2, w, h - 2, 12,
+                             fill=mix(theme.SIDEBAR, theme.CARD_HI, self.hover * 0.55),
+                             outline="")
+        color = theme.TEXT if self.active else mix(theme.MUTED, theme.TEXT_SOFT, self.hover)
+        draw_icon(self, self.icon, 24, h / 2, 17, color, 1.7)
+        self.create_text(44, h / 2 + 1, text=self.title, anchor="w",
+                         font=theme.font(10, "bold" if self.active else "normal"), fill=color)
+        if self.badge:
+            bx = w - 16
+            self.create_oval(bx - 10, h / 2 - 9, bx + 10, h / 2 + 9,
+                             fill=theme.EXTREME, outline="")
+            self.create_text(bx, h / 2 + 1, text=str(min(9, self.badge)),
+                             font=theme.font(8, "bold"), fill="#FFFFFF")
+
+
+class Sidebar(tk.Frame):
+    def __init__(self, master, app):
+        super().__init__(master, bg=theme.SIDEBAR, width=228)
+        self.pack_propagate(False)
+        self.app = app
+        self.items = {}
+
+        brand = tk.Frame(self, bg=theme.SIDEBAR, height=92)
+        brand.pack(fill="x", pady=(18, 6), padx=16)
+        logo = tk.Canvas(brand, width=42, height=42, bg=theme.SIDEBAR, highlightthickness=0, bd=0)
+        logo.pack(side="left")
+        paint.round_rect(logo, 0, 0, 42, 42, 13, fill=theme.ACCENT, outline="")
+        paint.round_rect(logo, 3, 3, 39, 39, 10, fill=mix(theme.ACCENT, "#000000", 0.16),
+                         outline="")
+        draw_icon(logo, "sun", 21, 21, 24, theme.ON_ACCENT, 2.0)
+        names = tk.Frame(brand, bg=theme.SIDEBAR)
+        names.pack(side="left", padx=(10, 0))
+        tk.Label(names, text="WEATHER", font=theme.font(10, "bold"), fg=theme.TEXT,
+                 bg=theme.SIDEBAR).pack(anchor="w")
+        tk.Label(names, text="Alert Monitor", font=theme.font(9), fg=theme.MUTED,
+                 bg=theme.SIDEBAR).pack(anchor="w")
+
+        nav = tk.Frame(self, bg=theme.SIDEBAR)
+        nav.pack(fill="x", padx=16, pady=(6, 0))
+        for key, title_key, icon in NAV:
+            item = NavItem(nav, key, i18n.t(title_key), icon, self.app.go_to)
+            item.pack(fill="x", pady=1)
+            self.items[key] = item
+
+        self.spacer = tk.Frame(self, bg=theme.SIDEBAR)
+        self.spacer.pack(fill="both", expand=True)
+
+        footer = tk.Frame(self, bg=theme.SIDEBAR)
+        footer.pack(fill="x", padx=20, pady=14)
+        tk.Label(footer, text="100% free data", font=theme.font(8, "bold"), fg=theme.OK,
+                 bg=theme.SIDEBAR).pack(anchor="w")
+        tk.Label(footer, text="Open-Meteo · RainViewer\nNWS · SPC · ECCC · GDACS",
+                 font=theme.font(8), fg=theme.MUTED_DIM, bg=theme.SIDEBAR,
+                 justify="left").pack(anchor="w", pady=(4, 6))
+        tk.Label(footer, text=f"v{config.VERSION}", font=theme.font(8), fg=theme.MUTED_DIM,
+                 bg=theme.SIDEBAR).pack(anchor="w")
+
+    def set_active(self, key):
+        for k, item in self.items.items():
+            item.set_active(k == key)
+
+    def set_badge(self, key, count):
+        if key in self.items:
+            self.items[key].set_badge(count)
+
+
+class RefreshRing(tk.Canvas):
+    def __init__(self, master, size=34, bg=None):
+        super().__init__(master, width=size, height=size, bg=bg or theme.BG,
+                         highlightthickness=0, bd=0)
+        self.size = size
+        self.progress = 1.0
+        self.value_text = "5m"
+        self._draw()
+
+    def set(self, progress, text):
+        self.progress = clamp(progress, 0, 1)
+        self.value_text = text
+        self._draw()
+
+    def _draw(self):
+        self.delete("all")
+        s = self.size
+        r = s / 2 - 3
+        self.create_oval(s / 2 - r, s / 2 - r, s / 2 + r, s / 2 + r, outline=theme.CARD_HI, width=3)
+        if self.progress > 0.01:
+            self.create_arc(s / 2 - r, s / 2 - r, s / 2 + r, s / 2 + r, start=90,
+                            extent=-360 * self.progress, style="arc", width=3,
+                            outline=theme.ACCENT)
+        self.create_text(s / 2, s / 2 + 1, text=self.value_text, font=theme.font(7, "bold"),
+                         fill=theme.TEXT_SOFT)
+
+
+class WeatherApp(tk.Tk):
+    def __init__(self, settings_path: Path | None = None, demo: bool = False):
+        super().__init__()
+        self.settings = Settings(settings_path)
+        i18n.set_language(self.settings.get("language", "en"))
+        theme.set_font_scale(self.settings.get("text_scale", 1.0))
+        theme.apply(self.settings.get("theme", "graphite"),
+                    self.settings.get("theme_custom", {}) or {})
+        self.title(f"{config.APP_NAME} {config.VERSION}")
+        self.configure(bg=theme.BG)
+        self.minsize(1080, 700)
+        sw, sh = self.winfo_screenwidth(), self.winfo_screenheight()
+        w = min(int(self.settings.get("window.w", 1220)), sw - 40)
+        h = min(int(self.settings.get("window.h", 760)), sh - 90)
+        w, h = max(1060, w), max(680, h)
+        x = max(0, (sw - w) // 2)
+        y = max(0, (sh - h) // 2 - 24)
+        self.geometry(f"{w}x{h}+{x}+{y}")
+
+        self.weather = None
+        self.alerts = []
+        self.place_data: dict[str, dict] = {}
+        self.radar_index = None
+        self.last_update = 0.0
+        self.next_refresh_at = time.time() + self.settings.refresh_seconds()
+        self.status = "idle"
+        self.error_text = ""
+        self.busy = False
+        self.paused = False
+        self.seq = 0
+        self.queue: queue.Queue = queue.Queue()
+        self.pages = {}
+        self.current_page = None
+        self.shell = None
+        self.overlay = None
+        self.demo = demo
+        self.mini = None
+        self.tray = None
+        self.update_info = None
+        self._spinner = None
+        self._start_time = time.time()
+        self._tick_job = None
+        self._closing = False
+        self._last_briefing = ""
+        self._update_busy = False
+
+        self.cache = JsonCache(config.WEATHER_CACHE)
+        cached = self.cache.read()
+        if self._cache_ok(cached):
+            self.weather = cached.get("weather")
+            self.last_update = float(cached.get("saved", 0))
+
+        self.protocol("WM_DELETE_WINDOW", self.on_close)
+        self.bind("<F5>", lambda e: self.request_refresh())
+        self.bind("<Control-r>", lambda e: self.request_refresh())
+        self.bind("<Control-Key-1>", lambda e: self.go_to("dashboard"))
+        self.bind("<Control-Key-2>", lambda e: self.go_to("radar"))
+        self.bind("<Control-Key-3>", lambda e: self.go_to("forecast"))
+        self.bind("<Control-Key-4>", lambda e: self.go_to("health"))
+        self.bind("<Control-Key-5>", lambda e: self.go_to("alerts"))
+        self.bind("<Control-Key-6>", lambda e: self.go_to("settings"))
+        self.bind("<Control-Key-7>", lambda e: self.go_to("changelog"))
+        self.bind("<Control-f>", self._focus_search)
+        self.bind("<Control-m>", lambda e: self.toggle_mini())
+        self.bind("<Escape>", self._escape)
+        self.bind("<space>", self._space)
+        self.after(120, self._poll)
+        self.after(500, self._tick)
+        self.after(1500, self._poll_commands)
+        self.after(2500, self._maybe_start_mini)
+        self.after(9000, self._auto_update_check)
+
+        if self.settings.get("setup_complete") or demo:
+            self.build_shell()
+            self.after(280, self.request_refresh)
+        else:
+            self.show_welcome()
+
+    # ------------------------------------------------------------------ shell
+    def build_shell(self):
+        if self.shell:
+            return
+        self.shell = tk.Frame(self, bg=theme.BG)
+        self.shell.pack(fill="both", expand=True)
+        self.sidebar = Sidebar(self.shell, self)
+        self.sidebar.pack(side="left", fill="y")
+        tk.Frame(self.shell, bg=theme.BORDER, width=1).pack(side="left", fill="y")
+
+        self.main = tk.Frame(self.shell, bg=theme.BG)
+        self.main.pack(side="left", fill="both", expand=True)
+        self._build_topbar()
+        self.host = tk.Frame(self.main, bg=theme.BG)
+        self.host.pack(fill="both", expand=True, padx=20, pady=(4, 16))
+
+        self.overlay = AlertToast(self.main, bg=theme.BG)
+        self.go_to("dashboard", animate=False)
+        self._update_status_ui()
+        self.after(300, lambda: toasts.set_dark_title_bar(self.winfo_id()))
+        if not getattr(self, "_toast_registered", False):
+            self._toast_registered = True
+            toasts.set_process_aumid()
+            toasts.register()
+        self._start_tray()
+
+    def _start_tray(self):
+        if os.name != "nt":
+            return
+        if self.tray is not None:
+            return
+        labels = {
+            "open": i18n.t("tray.open"), "refresh": i18n.t("tray.refresh"),
+            "mini": i18n.t("tray.mini"), "pause": i18n.t("tray.pause"),
+            "snooze": i18n.t("tray.snooze"), "settings": i18n.t("tray.settings"),
+            "quit": i18n.t("tray.quit"),
+        }
+        icon = config.resource_path("assets", "icon.ico")
+        try:
+            self.tray = tray.TrayIcon(str(icon), self._tray_tip(), labels)
+            self.tray.start()
+        except Exception:
+            self.tray = None
+
+    def _tray_tip(self) -> str:
+        cur = (self.weather or {}).get("current") or {}
+        temp = fmt_temp(cur.get("temp"), self.settings.temp_unit(), with_unit=True)
+        if cur.get("temp") is None:
+            return config.APP_NAME
+        state = "paused" if self.paused else f"{len(self.alerts)} alerts"
+        return f"{config.APP_NAME} - {temp}, {state}"
+
+    def _build_topbar(self):
+        bar = tk.Frame(self.main, bg=theme.BG, height=74)
+        bar.pack(fill="x", padx=20, pady=(14, 4))
+        bar.pack_propagate(False)
+
+        left = tk.Frame(bar, bg=theme.BG)
+        left.pack(side="left", fill="y")
+        self.place_btn = tk.Frame(left, bg=theme.BG, cursor="hand2")
+        self.place_btn.pack(side="left", anchor="w", pady=(6, 0))
+        self.place_icon = tk.Canvas(self.place_btn, width=22, height=22, bg=theme.BG,
+                                    highlightthickness=0, bd=0)
+        self.place_icon.pack(side="left")
+        draw_icon(self.place_icon, "pin", 11, 11, 15, theme.ACCENT, 1.8)
+        self.place_label = tk.Label(self.place_btn, text=i18n.t("app.no_location"),
+                                    font=theme.font(14, "bold"), fg=theme.TEXT, bg=theme.BG)
+        self.place_label.pack(side="left", padx=(4, 0))
+        self.place_count = tk.Label(self.place_btn, text="", font=theme.font(8, "bold"),
+                                    fg=theme.MUTED, bg=theme.BG)
+        self.place_count.pack(side="left", padx=(8, 0))
+        for widget in (self.place_btn, self.place_label, self.place_count, self.place_icon):
+            widget.bind("<Button-1>", self._show_place_menu)
+
+        self.sub_label = tk.Label(left, text=i18n.t("app.setup_hint"),
+                                  font=theme.font(9), fg=theme.MUTED, bg=theme.BG)
+        self.sub_label.pack(side="bottom", anchor="w", pady=(0, 6))
+
+        right = tk.Frame(bar, bg=theme.BG)
+        right.pack(side="right", fill="y", pady=(6, 0))
+        self.status_chip = Chip(right, i18n.t("app.ready"), theme.MUTED, bg=theme.BG)
+        self.status_chip.pack(side="left", padx=(0, 12))
+        self.ring = RefreshRing(right, bg=theme.BG)
+        self.ring.pack(side="left", padx=(0, 6))
+        self.refresh_btn = IconButton(right, "refresh", self.request_refresh, bg=theme.BG,
+                                      color=theme.TEXT_SOFT)
+        self.refresh_btn.pack(side="left", padx=2)
+        self.spinner = Spinner(right, size=26, bg=theme.BG)
+        self.sound_btn = IconButton(right,
+                                    "sound" if self.settings.get("sound_enabled", True) else "mute",
+                                    self.toggle_sound, bg=theme.BG, color=theme.TEXT_SOFT)
+        self.sound_btn.pack(side="left", padx=2)
+        self.mini_btn = IconButton(right, "gauge", self.toggle_mini, bg=theme.BG,
+                                   color=theme.TEXT_SOFT)
+        self.mini_btn.pack(side="left", padx=2)
+        self.settings_btn = IconButton(right, "settings", lambda: self.go_to("settings"),
+                                       bg=theme.BG, color=theme.TEXT_SOFT)
+        self.settings_btn.pack(side="left", padx=(2, 0))
+
+    # ------------------------------------------------------------------ places
+    def _show_place_menu(self, event=None):
+        menu = tk.Menu(self, tearoff=0, bg=theme.CARD, fg=theme.TEXT,
+                       activebackground=theme.ACCENT, activeforeground=theme.ON_ACCENT,
+                       relief="flat", bd=0)
+        active = self.settings.place_key(self.settings.place)
+        places = self.settings.watch_places()
+        for place in places:
+            key = self.settings.place_key(place)
+            mark = "  ✓" if key == active else ""
+            menu.add_command(label=f"{short_place(place)}{mark}",
+                             command=lambda k=key: self.switch_place(k))
+        menu.add_separator()
+        menu.add_command(label=i18n.t("place.add"),
+                         command=lambda: (self.show_main(), self.go_to("settings")))
+        menu.add_command(label=i18n.t("app.mini"), command=self.toggle_mini)
+        try:
+            menu.tk_popup(self.winfo_pointerx(), self.winfo_pointery())
+        finally:
+            menu.grab_release()
+
+    def switch_place(self, key: str):
+        if self.settings.place_key(self.settings.place) == key:
+            return
+        if not self.settings.select_place(key):
+            return
+        self.settings.save()
+        self.weather = None
+        self.alerts = []
+        self.status = "idle"
+        self.last_update = 0
+        self.next_refresh_at = time.time() + 0.5
+        self._update_clock()
+        self._broadcast()
+        self.request_refresh()
+
+    # ------------------------------------------------------------------ pages
+    def go_to(self, key, animate=True):
+        if key not in NAV_KEYS:
+            return
+        if key == self.current_page:
+            return
+        self.sidebar.set_active(key)
+        old = self.pages.get(self.current_page)
+        if old:
+            try:
+                old.on_hide()
+            except Exception:
+                pass
+            old.place_forget()
+        page = self.pages.get(key)
+        if page is None:
+            page = self._make_page(key)
+            if page is None:
+                return
+            self.pages[key] = page
+        page.place(x=28 if animate else 0, y=0, relwidth=1, relheight=1)
+        self.current_page = key
+        try:
+            page.on_show()
+        except Exception:
+            pass
+        if animate:
+            anim = Anim(page)
+            anim.tween(240, lambda t: page.place_configure(x=int(28 * (1 - t))))
+
+    def _make_page(self, key):
+        from .ui.alerts_view import AlertsPage
+        from .ui.changelog_view import ChangelogPage
+        from .ui.dashboard import DashboardPage
+        from .ui.forecast_view import ForecastPage
+        from .ui.health_view import HealthPage
+        from .ui.radar_view import RadarPage
+        from .ui.settings_view import SettingsPage
+
+        maker = {
+            "dashboard": DashboardPage,
+            "radar": RadarPage,
+            "forecast": ForecastPage,
+            "health": HealthPage,
+            "alerts": AlertsPage,
+            "settings": SettingsPage,
+            "changelog": ChangelogPage,
+        }[key]
+        try:
+            return maker(self.host, self)
+        except Exception as exc:  # pragma: no cover - defensive
+            self.error_text = f"Page error: {exc}"
+            return None
+
+    def show_welcome(self):
+        from .ui.welcome import WelcomeView
+        self.welcome = WelcomeView(self, self)
+        self.welcome.place(x=0, y=0, relwidth=1, relheight=1)
+
+    def finish_setup(self):
+        self.settings.set("setup_complete", True)
+        self.settings.save()
+        if getattr(self, "welcome", None) is not None:
+            try:
+                self.welcome.destroy()
+            except Exception:
+                pass
+            self.welcome = None
+        self.rebuild_shell()
+        self.request_refresh()
+
+    def rebuild_shell(self, page: str | None = None):
+        """Rebuild every widget, for example after a theme or language change."""
+        target = page or self.current_page or "dashboard"
+        if self.tray is not None:
+            try:
+                self.tray.stop()
+            except Exception:
+                pass
+            self.tray = None
+        for widget in (self.shell, getattr(self, "welcome", None)):
+            if widget is not None:
+                try:
+                    widget.destroy()
+                except Exception:
+                    pass
+        self.shell = None
+        self.welcome = None
+        self.overlay = None
+        self.pages.clear()
+        self.current_page = None
+        self.configure(bg=theme.BG)
+        self.build_shell()
+        self.go_to(target, animate=False)
+        self._update_status_ui()
+        self._update_clock()
+        self._broadcast()
+        if self.mini is not None:
+            try:
+                self.mini.destroy()
+            except Exception:
+                pass
+            self.mini = None
+            self.toggle_mini()
+
+    def apply_theme(self, name: str, custom: dict | None = None):
+        self.settings.set("theme", name)
+        if custom is not None:
+            self.settings.set("theme_custom", custom)
+        self.settings.save()
+        theme.apply(name, self.settings.get("theme_custom", {}) or {})
+        self.rebuild_shell(self.current_page or "settings")
+
+    def set_language(self, code: str):
+        self.settings.set("language", code)
+        self.settings.save()
+        i18n.set_language(code)
+        self.rebuild_shell(self.current_page or "settings")
+
+    def set_text_scale(self, value: float):
+        self.settings.set("text_scale", float(value))
+        self.settings.save()
+        theme.set_font_scale(value)
+        self.rebuild_shell(self.current_page or "settings")
+
+    # ------------------------------------------------------------------ data
+    @property
+    def place(self) -> dict:
+        return self.settings.place
+
+    def request_refresh(self, manual=True):
+        if self.busy or self.paused:
+            return
+        if not self.settings.has_place:
+            self.go_to("settings")
+            return
+        self.busy = True
+        self.status = "loading"
+        self._update_status_ui()
+        places = self.settings.watch_places()
+        self.seq += 1
+        seq = self.seq
+        threading.Thread(target=self._fetch_job, args=(seq, places), daemon=True).start()
+
+    def _fetch_job(self, seq, places):
+        active_key = self.settings.place_key(self.settings.place)
+        payload = {"active": None, "others": {}, "error": ""}
+        for place in places:
+            key = self.settings.place_key(place)
+            item = {"weather": None, "nws": [], "gdacs": [], "spc": None,
+                    "eccc": [], "air": None, "marine": None}
+            error = ""
+            try:
+                item["weather"] = api.fetch_weather(place["lat"], place["lon"])
+            except Exception as exc:
+                error = str(exc)
+            try:
+                item["nws"] = api.fetch_nws_alerts(place["lat"], place["lon"])
+            except Exception:
+                item["nws"] = []
+            try:
+                item["gdacs"] = api.fetch_gdacs_alerts(place["lat"], place["lon"], 600)
+            except Exception:
+                item["gdacs"] = []
+            try:
+                item["spc"] = api.fetch_spc(place["lat"], place["lon"])
+            except Exception:
+                item["spc"] = None
+            try:
+                item["eccc"] = api.fetch_eccc_alerts(place["lat"], place["lon"])
+            except Exception:
+                item["eccc"] = []
+            if key == active_key:
+                try:
+                    item["air"] = api.fetch_air(place["lat"], place["lon"])
+                except Exception:
+                    item["air"] = None
+                try:
+                    item["marine"] = api.fetch_marine(place["lat"], place["lon"])
+                except Exception:
+                    item["marine"] = None
+                payload["active"] = item
+                payload["error"] = error
+            else:
+                payload["others"][key] = item
+        if payload["active"] is None:
+            payload["active"] = {"weather": None, "nws": [], "gdacs": [], "spc": None,
+                                 "eccc": [], "air": None, "marine": None}
+        self.queue.put(("data", seq, payload))
+
+    def _poll(self):
+        try:
+            while True:
+                try:
+                    kind, seq, payload = self.queue.get_nowait()
+                except queue.Empty:
+                    break
+                try:
+                    if kind == "data" and seq == self.seq:
+                        self._apply_data(payload)
+                    elif kind == "radar":
+                        page = self.pages.get("radar")
+                        if page is not None and page.winfo_exists():
+                            page.on_radar_index(payload)
+                    elif kind == "radar_frame":
+                        page = self.pages.get("radar")
+                        if page is not None and page.winfo_exists():
+                            page.on_radar_frame(*payload)
+                    elif kind == "radar_base":
+                        page = self.pages.get("radar")
+                        if page is not None and page.winfo_exists():
+                            page.on_radar_base(*payload)
+                    elif kind == "update":
+                        self._on_update_result(payload)
+                except Exception:
+                    continue
+        finally:
+            try:
+                if self.winfo_exists():
+                    self.after(90, self._poll)
+            except Exception:
+                pass
+
+    def _apply_data(self, payload):
+        self.busy = False
+        active = payload.get("active") or {}
+        weather = active.get("weather")
+        offline = False
+        if weather is None:
+            cached = self.cache.read()
+            if self._cache_ok(cached):
+                weather = cached["weather"]
+                offline = True
+                self.error_text = payload.get("error") or "No connection"
+            else:
+                self.status = "error"
+                self.error_text = payload.get("error") or "Could not load weather"
+                self.next_refresh_at = time.time() + 60
+                self._update_status_ui()
+                self._broadcast()
+                self._update_clock()
+                return
+        else:
+            self.cache.write({"weather": weather, "saved": time.time(),
+                              "place": self.settings.place_key(self.settings.place)})
+            self.last_update = time.time()
+            self.error_text = ""
+        self.weather = weather
+        if not offline:
+            self.last_update = time.time()
+        self.status = "offline" if offline else "live"
+
+        active_key = self.settings.place_key(self.settings.place)
+        items = {active_key: active}
+        items.update(payload.get("others") or {})
+        places = self.settings.watch_places()
+        alerts = []
+        self.place_data = {}
+        for place in places:
+            key = self.settings.place_key(place)
+            item = items.get(key) or {}
+            self.place_data[key] = {
+                "weather": weather if key == active_key else item.get("weather"),
+                "air": item.get("air"),
+                "marine": item.get("marine"),
+            }
+            try:
+                found = build_alerts(
+                    weather if key == active_key else item.get("weather"),
+                    place, item.get("nws"), item.get("gdacs"), item.get("spc"),
+                    item.get("eccc"), item.get("air"))
+            except Exception:
+                found = []
+            for alert in found:
+                alert.place = place.get("name") or ""
+                alert.id = f"{alert.id}|{key}"
+            alerts.extend(found)
+        alerts.sort(key=lambda a: (-a.rank, (a.place or ""), a.title.lower()))
+        self.alerts = alerts
+        self.next_refresh_at = time.time() + self.settings.refresh_seconds()
+        self._update_status_ui()
+        self._broadcast()
+        self._handle_notifications()
+
+    def _cache_ok(self, cached) -> bool:
+        """Only reuse a cache that belongs to the same place."""
+        if not isinstance(cached, dict) or not cached.get("weather"):
+            return False
+        if not self.settings.has_place:
+            return False
+        return cached.get("place") == self.settings.place_key(self.settings.place)
+
+    def _broadcast(self):
+        if self.shell is None:
+            return
+        for page in self.pages.values():
+            try:
+                if hasattr(page, "refresh_data") and page.winfo_exists():
+                    page.refresh_data()
+            except Exception:
+                pass
+        try:
+            self.sidebar.set_badge("alerts", len(self.alerts))
+        except Exception:
+            pass
+        try:
+            if self.mini is not None and self.mini.winfo_exists():
+                self.mini.refresh()
+            if self.tray is not None:
+                self.tray.set_tooltip(self._tray_tip())
+        except Exception:
+            pass
+
+    # ------------------------------------------------------------------ notifications
+    def _handle_notifications(self):
+        if self.shell is None or not self.settings.get("notifications", True):
+            return
+        fresh = filter_for_notifications(self.alerts, self.settings)[:3]
+        if not fresh:
+            return
+        for alert in fresh:
+            self.settings.mark_seen(alert.signature())
+        self.settings.save()
+        append_history([{
+            "t": int(time.time()), "id": alert.signature(), "title": alert.title,
+            "severity": alert.severity, "source": alert.source,
+            "place": alert.place, "category": alert.category,
+        } for alert in fresh])
+        top = fresh[0]
+        try:
+            if self.overlay is not None and self.overlay.winfo_exists():
+                self.overlay.show(top, on_click=lambda a=top: self.go_to("alerts"))
+        except Exception:
+            pass
+        payload = [
+            (f"{a.title} — {theme.SEVERITY_LABEL.get(a.severity, '')}"
+             + (f" · {a.place}" if a.place else ""),
+             a.headline or a.description or "Open the app for details.",
+             a.link or "https://open-meteo.com", a.severity)
+            for a in fresh
+        ]
+
+        def send_toasts():
+            for title, body, link, severity in payload:
+                try:
+                    toasts.show_toast(title, body, link=link, severity=severity, actions=True)
+                except Exception:
+                    pass
+
+        threading.Thread(target=send_toasts, daemon=True).start()
+        try:
+            toasts.flash_window(self.winfo_id())
+        except Exception:
+            pass
+        quiet = in_quiet_hours(self.settings)
+        if not quiet or top.rank >= 3:
+            self.play_alert_sound(top.sound)
+
+    def play_alert_sound(self, key="generic"):
+        if not self.settings.get("sound_enabled", True):
+            return
+        loop = key == "tornado"
+        volume = int(self.settings.get("sound_volume", 85))
+        path = resolve_sound(key, self.settings)
+        if path:
+            sound_player().play(key, self.settings, loop=loop, volume=volume)
+            if loop:
+                ms = probe_duration(path) or 12000
+                passes = max(1, (12000 + ms - 1) // ms)
+                self.after(int(passes * ms), sound_player().stop)
+
+    def toggle_sound(self):
+        enabled = not self.settings.get("sound_enabled", True)
+        self.settings.set("sound_enabled", enabled)
+        self.settings.save()
+        self.sound_btn.set_icon("sound" if enabled else "mute")
+        if not enabled:
+            sound_player().stop()
+
+    def toggle_pause(self):
+        self.paused = not self.paused
+        self.status = "paused" if self.paused else ("live" if self.weather else "idle")
+        if self.paused:
+            try:
+                sound_player().stop()
+            except Exception:
+                pass
+        else:
+            self.next_refresh_at = time.time() + 1
+        self._update_status_ui()
+        self._update_clock()
+        if self.tray is not None:
+            self.tray.set_tooltip(self._tray_tip())
+        if self.mini is not None:
+            self.mini.refresh()
+
+    def snooze(self, seconds=3600):
+        self.settings.set("snooze_until", time.time() + seconds)
+        self.settings.save()
+        try:
+            toasts.show_toast("Alerts snoozed", f"No alert sounds or toasts for {seconds // 60} minutes.")
+        except Exception:
+            pass
+
+    # ------------------------------------------------------------------ briefing / update
+    def _maybe_briefing(self):
+        if not self.settings.has_place or not self.weather:
+            return
+        rule = self.settings.get("briefing", {}) or {}
+        if not rule.get("enabled"):
+            return
+        offset = (self.weather or {}).get("utc_offset", 0) or 0
+        local = datetime.now(timezone.utc) + timedelta(seconds=offset)
+        day = local.strftime("%Y-%m-%d")
+        if rule.get("last") == day:
+            return
+        target = str(rule.get("time") or "07:30")
+        if local.strftime("%H:%M") < target:
+            return
+        rule["last"] = day
+        self.settings.set("briefing", rule)
+        self.settings.save()
+        daily = (self.weather or {}).get("daily") or {}
+        hi = (daily.get("tmax") or [None])[0]
+        lo = (daily.get("tmin") or [None])[0]
+        rain = (daily.get("prob_max") or [0])[0]
+        unit = self.settings.temp_unit()
+        body = (f"High {fmt_temp(hi, unit)}°, low {fmt_temp(lo, unit)}° · "
+                f"rain {rain:.0f}% · {len(self.alerts)} alerts")
+        try:
+            toasts.show_toast("Daily weather briefing", body,
+                              link=self.alerts[0].link if self.alerts else config.GITHUB_URL or
+                              "https://open-meteo.com")
+        except Exception:
+            pass
+
+    def _auto_update_check(self):
+        updates = self.settings.get("updates", {}) or {}
+        if not updates.get("check", True):
+            return
+        if time.time() - float(updates.get("last", 0) or 0) < 86400:
+            return
+        if self._update_busy:
+            return
+        self._update_busy = True
+        threading.Thread(target=self._update_worker, daemon=True).start()
+
+    def _update_worker(self):
+        result = updater.check()
+        self.queue.put(("update", 0, result))
+
+    def _on_update_result(self, result):
+        self._update_busy = False
+        updates = self.settings.get("updates", {}) or {}
+        updates["last"] = int(time.time())
+        self.settings.set("updates", updates)
+        self.settings.save()
+        self.update_info = result
+        if not result.get("ok") or not result.get("newer"):
+            return
+        release = result.get("release") or {}
+        try:
+            toasts.show_toast("Update available",
+                              f"Version {result.get('version')} is ready. Open the release page.",
+                              link=release.get("url") or config.GITHUB_URL)
+        except Exception:
+            pass
+
+    def check_updates(self):
+        return updater.check()
+
+    # ------------------------------------------------------------------ commands / mini
+    def _poll_commands(self):
+        try:
+            kind = commands.take_command()
+            if kind:
+                self._handle_command(kind)
+        finally:
+            try:
+                if self.winfo_exists():
+                    self.after(1500, self._poll_commands)
+            except Exception:
+                pass
+
+    def _handle_command(self, kind: str):
+        if kind == "quit":
+            self.on_close()
+            return
+        if kind in ("open", "settings", "radar", "health", "alerts"):
+            self.show_main()
+        if kind == "open":
+            return
+        if kind == "settings":
+            self.go_to("settings")
+        elif kind == "radar":
+            self.go_to("radar")
+        elif kind == "health":
+            self.go_to("health")
+        elif kind == "alerts":
+            self.go_to("alerts")
+        elif kind == "refresh":
+            if self.paused:
+                self.toggle_pause()
+            self.request_refresh()
+        elif kind == "mini":
+            self.toggle_mini()
+        elif kind == "pause":
+            self.toggle_pause()
+        elif kind == "snooze":
+            self.snooze(3600)
+
+    def _poll_tray(self):
+        if self.tray is None:
+            return
+        try:
+            while True:
+                try:
+                    kind = self.tray.commands.get_nowait()
+                except queue.Empty:
+                    break
+                self._handle_command(kind)
+        except Exception:
+            pass
+
+    def show_main(self):
+        try:
+            self.deiconify()
+            self.lift()
+            self.focus_force()
+        except tk.TclError:
+            pass
+
+    def toggle_mini(self):
+        if self.mini is not None:
+            try:
+                self.mini.close()
+            except Exception:
+                self.mini = None
+            return
+        self.mini = MiniWindow(self)
+        self.settings.set("mini", {"on": True, "x": self.mini.winfo_x(),
+                                   "y": self.mini.winfo_y()})
+        self.settings.save()
+
+    def _maybe_start_mini(self):
+        mini = self.settings.get("mini", {}) or {}
+        if mini.get("on") and self.mini is None:
+            self.toggle_mini()
+
+    # ------------------------------------------------------------------ shortcuts
+    def _escape(self, _event=None):
+        if self.overlay is not None and self.overlay.visible:
+            self.overlay.hide()
+        return "break"
+
+    def _space(self, event=None):
+        focus = self.focus_get()
+        if focus is not None and focus.winfo_class() in ("Entry", "Text", "TEntry", "TCombobox"):
+            return None
+        page = self.pages.get("radar")
+        if self.current_page == "radar" and page is not None:
+            page.toggle_play()
+            return "break"
+        return None
+
+    def _focus_search(self, _event=None):
+        self.go_to("settings")
+        page = self.pages.get("settings")
+        if page is not None and hasattr(page, "entry"):
+            self.after(120, page.entry.focus)
+        return "break"
+
+    # ------------------------------------------------------------------ ticking
+    def _tick(self):
+        try:
+            if not self.winfo_exists():
+                return
+        except tk.TclError:
+            return
+        self._poll_tray()
+        if self.shell is None or getattr(self, "ring", None) is None:
+            self._tick_job = self.after(1000, self._tick)
+            return
+        now = time.time()
+        remaining = self.next_refresh_at - now
+        total = max(1, self.settings.refresh_seconds())
+        if self.paused:
+            self.ring.set(0, "II")
+        else:
+            self.ring.set(clamp(remaining / total, 0, 1), self._ring_text(remaining))
+        self._update_clock()
+        self._maybe_briefing()
+        if remaining <= 0 and not self.busy and not self.paused and self.settings.has_place:
+            self.request_refresh(manual=False)
+        self._tick_job = self.after(1000, self._tick)
+
+    def _ring_text(self, remaining):
+        remaining = max(0, int(remaining))
+        if remaining >= 3600:
+            return f"{remaining // 3600}h"
+        if remaining >= 60:
+            return f"{remaining // 60}m"
+        return f"{remaining}s"
+
+    def _update_clock(self):
+        place = self.settings.place
+        self.place_label.config(text=short_place(place) if place.get("name")
+                                else i18n.t("app.choose_location"))
+        count = len(self.settings.watch_places())
+        self.place_count.config(text=f"{count} places" if count > 1 else "")
+        if place.get("name"):
+            detail = ", ".join([p for p in (place.get("admin1"), place.get("country")) if p])
+            if self.paused:
+                self.sub_label.config(text=i18n.t("app.paused"), fg=theme.WARN)
+            elif self.status == "error":
+                self.sub_label.config(text=i18n.t("app.no_connection"), fg=theme.WARN)
+            elif self.status == "offline":
+                self.sub_label.config(text=f"{detail} · {i18n.t('app.offline')}", fg=theme.WARN)
+            else:
+                self.sub_label.config(text=f"{detail} · {self._local_time(place)}", fg=theme.MUTED)
+        if not self.settings.has_place:
+            self.sub_label.config(text=i18n.t("app.setup_hint"), fg=theme.MUTED)
+
+    def _local_time(self, place):
+        offset = (self.weather or {}).get("utc_offset", 0) or 0
+        t = datetime.now(timezone.utc) + timedelta(seconds=offset)
+        return t.strftime("%H:%M") + " local"
+
+    def _update_status_ui(self):
+        if not self.shell:
+            return
+        if not self.settings.has_place:
+            self.status_chip.set(i18n.t("app.no_location"), theme.MUTED)
+            self._show_spinner(False)
+        elif self.paused:
+            self.status_chip.set(i18n.t("app.paused"), theme.WARN)
+            self._show_spinner(False)
+        elif self.busy or self.status == "loading":
+            self.status_chip.set(i18n.t("app.updating"), theme.ACCENT)
+            self._show_spinner(True)
+        elif self.status == "live":
+            self.status_chip.set(i18n.t("app.live"), theme.OK)
+            self._show_spinner(False)
+        elif self.status == "offline":
+            self.status_chip.set(i18n.t("app.offline"), theme.WARN)
+            self._show_spinner(False)
+        elif self.status == "error":
+            self.status_chip.set(i18n.t("app.no_data"), theme.EXTREME)
+            self._show_spinner(False)
+        else:
+            self.status_chip.set(i18n.t("app.ready"), theme.MUTED)
+            self._show_spinner(False)
+
+    def _show_spinner(self, show):
+        if show:
+            self.refresh_btn.pack_forget()
+            self.spinner.pack(side="left", padx=2, before=self.sound_btn)
+            self.spinner.start()
+        else:
+            self.spinner.stop()
+            self.spinner.pack_forget()
+            if not self.refresh_btn.winfo_ismapped():
+                self.refresh_btn.pack(side="left", padx=2, before=self.sound_btn)
+
+    # ------------------------------------------------------------------ misc
+    def set_place(self, place):
+        self.settings.set_place(place)
+        self.settings.save()
+        self.sound_player_stop()
+        self.weather = None
+        self.alerts = []
+        self.place_data = {}
+        self.status = "idle"
+        self.last_update = 0
+        self.next_refresh_at = time.time() + 0.5
+        self._update_clock()
+        for page in self.pages.values():
+            try:
+                if hasattr(page, "on_place_changed"):
+                    page.on_place_changed()
+            except Exception:
+                pass
+        if self.tray is not None:
+            self.tray.set_tooltip(self._tray_tip())
+        self.request_refresh()
+
+    def sound_player_stop(self):
+        try:
+            sound_player().stop()
+        except Exception:
+            pass
+
+    def on_close(self):
+        if self._closing:
+            return
+        self._closing = True
+        try:
+            self.settings.set("window", {"w": self.winfo_width(), "h": self.winfo_height()})
+            self.settings.save()
+        except Exception:
+            pass
+        if self.mini is not None:
+            try:
+                self.mini.close()
+            except Exception:
+                pass
+        if self.tray is not None:
+            try:
+                self.tray.stop()
+            except Exception:
+                pass
+        try:
+            if self._tick_job:
+                self.after_cancel(self._tick_job)
+        except Exception:
+            pass
+        self.sound_player_stop()
+        try:
+            self.destroy()
+        except tk.TclError:
+            pass
+
+
+def run():
+    app = WeatherApp()
+    app.mainloop()

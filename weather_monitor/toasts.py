@@ -1,0 +1,241 @@
+"""Windows notifications.
+
+Uses the built-in Windows toast system through PowerShell (no third-party
+package) and falls back to a taskbar flash when toasts are disabled by policy.
+
+The app registers its own AppUserModelID (AUMID) in HKEY_CURRENT_USER so the
+notification header shows "Weather Alert Monitor" instead of "Windows PowerShell".
+"""
+from __future__ import annotations
+
+import base64
+import ctypes
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+AUMID = "WeatherAlertMonitor.Desktop"
+DISPLAY_NAME = "Weather Alert Monitor"
+_PS_FALLBACK_ID = r"{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\WindowsPowerShell\v1.0\powershell.exe"
+_CREATE_NO_WINDOW = 0x08000000
+
+_SCRIPT = r"""
+$ErrorActionPreference = 'Stop'
+try {
+  [Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime] | Out-Null
+  [Windows.Data.Xml.Dom.XmlDocument, Windows.Data.Xml.Dom.XmlDocument, ContentType = WindowsRuntime] | Out-Null
+  $template = @'
+<toast activationType="protocol" launch="@LINK@" duration="@DURATION@">
+  <visual>
+    <binding template="ToastGeneric">
+      <text>@TITLE@</text>
+      <text>@BODY@</text>
+      <text placement="attribution">@ATTRIBUTION@</text>
+    </binding>
+  </visual>
+  @ACTIONS@
+  <audio silent="true" />
+</toast>
+'@
+  $xml = New-Object Windows.Data.Xml.Dom.XmlDocument
+  $xml.LoadXml($template)
+  $toast = New-Object Windows.UI.Notifications.ToastNotification $xml
+  $notifier = [Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier('@APPID@')
+  $notifier.Show($toast)
+  Write-Output 'WAM-TOAST-OK'
+  exit 0
+} catch {
+  Write-Output ('WAM-TOAST-ERR ' + $_.Exception.Message)
+  exit 3
+}
+"""
+
+
+def _ps_escape(text: str) -> str:
+    text = (text or "").replace("\r", " ").replace("\n", " ")
+    return (text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+            .replace('"', "&quot;").replace("'", "&#39;"))
+
+
+def _run_powershell(script: str, timeout: float = 12.0) -> tuple[bool, str]:
+    if os.name != "nt":
+        return False, "not windows"
+    encoded = base64.b64encode(script.encode("utf-16-le")).decode("ascii")
+    flags = _CREATE_NO_WINDOW
+    try:
+        proc = subprocess.run(
+            ["powershell.exe", "-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden",
+             "-ExecutionPolicy", "Bypass", "-EncodedCommand", encoded],
+            capture_output=True, timeout=timeout, creationflags=flags,
+            text=True, encoding="utf-8", errors="replace",
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        return False, str(exc)
+    out = (proc.stdout or "") + (proc.stderr or "")
+    return proc.returncode == 0 and "WAM-TOAST-OK" in out, out.strip()
+
+
+def _exe_path() -> Path | None:
+    if getattr(sys, "frozen", False):
+        return Path(sys.executable)
+    return None
+
+
+def protocol_command() -> str:
+    """Command line that Windows runs for a wam:// link."""
+    if getattr(sys, "frozen", False):
+        return f'"{sys.executable}" "%1"'
+    pythonw = Path(sys.executable).with_name("pythonw.exe")
+    runner = pythonw if pythonw.exists() else Path(sys.executable)
+    main = Path(sys.argv[0]).resolve()
+    return f'"{runner}" "{main}" "%1"'
+
+
+def register() -> bool:
+    """Register the app id and the wam:// command so toasts work."""
+    if os.name != "nt":
+        return False
+    try:
+        import winreg
+    except ImportError:
+        return False
+    try:
+        with winreg.CreateKey(winreg.HKEY_CURRENT_USER,
+                              r"Software\Classes\AppUserModelId\\" + AUMID) as key:
+            winreg.SetValueEx(key, "DisplayName", 0, winreg.REG_SZ, DISPLAY_NAME)
+            winreg.SetValueEx(key, "ShowInSettings", 0, winreg.REG_DWORD, 1)
+            icon = _exe_path()
+            if icon is not None:
+                winreg.SetValueEx(key, "IconUri", 0, winreg.REG_SZ, str(icon))
+        with winreg.CreateKey(winreg.HKEY_CURRENT_USER, r"Software\Classes\wam") as key:
+            winreg.SetValueEx(key, "", 0, winreg.REG_SZ, "URL:Weather Alert Monitor")
+            winreg.SetValueEx(key, "URL Protocol", 0, winreg.REG_SZ, "")
+        with winreg.CreateKey(winreg.HKEY_CURRENT_USER,
+                              r"Software\Classes\wam\shell\open\command") as key:
+            winreg.SetValueEx(key, "", 0, winreg.REG_SZ, protocol_command())
+        return True
+    except OSError:
+        return False
+
+
+def set_process_aumid() -> None:
+    """Group the taskbar button under our own app id."""
+    if os.name != "nt":
+        return
+    try:
+        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(AUMID)
+    except Exception:
+        pass
+
+
+def toast_supported() -> bool:
+    return os.name == "nt"
+
+
+_ACTIONS = r"""
+  <actions>
+    <action content="Open radar" arguments="wam://radar" activationType="protocol" />
+    <action content="Snooze 1 hour" arguments="wam://snooze" activationType="protocol" />
+  </actions>"""
+
+
+def _show(app_id: str, title: str, body: str, link: str, duration: str,
+          actions: bool = False) -> tuple[bool, str]:
+    script = (_SCRIPT
+              .replace("@TITLE@", _ps_escape(title))
+              .replace("@BODY@", _ps_escape(body))
+              .replace("@LINK@", _ps_escape(link))
+              .replace("@DURATION@", duration)
+              .replace("@ATTRIBUTION@", _ps_escape(DISPLAY_NAME))
+              .replace("@ACTIONS@", _ACTIONS if actions else "")
+              .replace("@APPID@", app_id.replace("'", "''")))
+    return _run_powershell(script)
+
+
+def show_toast(title: str, body: str, link: str = "", severity: str = "moderate",
+               duration: str = "long", actions: bool = False) -> bool:
+    """Show a native Windows notification. Returns True when Windows took it."""
+    link = link or "https://open-meteo.com"
+    ok, _ = _show(AUMID, title, body, link, duration, actions)
+    if ok:
+        return True
+    # Older Windows builds may reject an unregistered id. Keep notifications working.
+    ok, _ = _show(_PS_FALLBACK_ID, title, body, link, duration, actions)
+    if ok:
+        return True
+    if actions:
+        # Some Windows builds reject action buttons. Send a plain toast instead.
+        return show_toast(title, body, link=link, severity=severity, duration=duration,
+                          actions=False)
+    return False
+
+
+def show_toast_verbose(title: str, body: str, link: str = "",
+                       duration: str = "long", actions: bool = False) -> tuple[bool, str]:
+    """Same path as show_toast, with the diagnostic text for the settings test."""
+    link = link or "https://open-meteo.com"
+    ok, out = _show(AUMID, title, body, link, duration, actions)
+    if ok:
+        return True, out
+    ok2, out2 = _show(_PS_FALLBACK_ID, title, body, link, duration, actions)
+    return ok2, out2 if ok2 else out
+
+
+def show_test_toast() -> bool:
+    return show_toast(
+        "Test notification",
+        "Weather Alert Monitor can show Windows alerts. The name above is the app.",
+        severity="moderate",
+    )
+
+
+def flash_window(hwnd: int) -> None:
+    if os.name != "nt" or not hwnd:
+        return
+    try:
+        class FLASHWINFO(ctypes.Structure):
+            _fields_ = [("cbSize", ctypes.c_uint), ("hwnd", ctypes.c_void_p),
+                        ("dwFlags", ctypes.c_uint), ("uCount", ctypes.c_uint),
+                        ("dwTimeout", ctypes.c_uint)]
+        info = FLASHWINFO(ctypes.sizeof(FLASHWINFO), hwnd, 0x00000003 | 0x0000000C, 4, 0)
+        ctypes.windll.user32.FlashWindowEx(ctypes.byref(info))
+    except Exception:
+        pass
+
+
+def set_dark_title_bar(hwnd: int) -> None:
+    if os.name != "nt" or not hwnd:
+        return
+    try:
+        root = ctypes.windll.user32.GetAncestor(hwnd, 2) or hwnd
+        value = ctypes.c_int(1)
+        for attr in (20, 19):
+            if ctypes.windll.dwmapi.DwmSetWindowAttribute(
+                    ctypes.c_void_p(root), ctypes.c_int(attr),
+                    ctypes.byref(value), ctypes.sizeof(value)) == 0:
+                break
+    except Exception:
+        pass
+
+
+def dpi_aware() -> None:
+    if os.name != "nt":
+        return
+    try:
+        ctypes.windll.shcore.SetProcessDpiAwareness(1)
+    except Exception:
+        try:
+            ctypes.windll.user32.SetProcessDPIAware()
+        except Exception:
+            pass
+
+
+def app_icon_path() -> Path | None:
+    """Extract the icon shipped next to the exe (for toast images)."""
+    base = getattr(sys, "_MEIPASS", None)
+    if base:
+        p = Path(base) / "assets" / "icon.ico"
+        if p.exists():
+            return p
+    return None

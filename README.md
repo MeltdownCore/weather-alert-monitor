@@ -1,0 +1,222 @@
+# Weather Alert Monitor
+
+A free Windows desktop app that watches the weather for the places you choose and
+sends Windows notifications when dangerous conditions are coming.
+
+No account. No API key. No payment. No tracking.
+
+[**Download the latest release**](../../releases/latest)
+
+![Dashboard](docs/screenshots/dashboard.png)
+
+## What is new in 1.2
+
+- **Tray icon** with quick actions, and a **mini window** that stays on top.
+- **Alert types you control.** Switch notifications on or off for 17 alert types.
+- **Keyboard shortcuts**, a **manual tone picker**, and **quiet hours**.
+- **Watch up to 8 places** at the same time.
+- **Health page:** air quality, pollen, UV, visibility, dew point, sea and surf.
+- **Rain start nowcast** and a **warmer/colder than yesterday** line.
+- **Official US SPC outlooks** and **Environment Canada alerts**.
+- **Toast buttons:** Open radar and Snooze 1 hour.
+- **Daily briefing**, recent alert history, and settings export/import.
+- **Update check**, text sizes from 100% to 150%, a high-contrast theme, and
+  English, Spanish, German and French.
+
+## Features
+
+### Alerts
+
+- Official US National Weather Service warnings.
+- NOAA Storm Prediction Center Day 1 outlooks for severe storms.
+- Environment and Climate Change Canada alerts.
+- Worldwide cyclones, floods, wildfires and tsunamis from GDACS.
+- Local analysis of the forecast for tornado-class storms, flash floods, high
+  wind, extreme heat, extreme cold, heavy snow, ice, fog, rain, dust and UV.
+- Every alert shows its place, source and severity.
+- Per-type switches, a minimum severity, and filters for official or forecast alerts.
+- Quiet hours with an option to let extreme alerts through.
+- Snooze all alerts for one hour from the tray or from a toast.
+
+### Weather
+
+- Current conditions: temperature, feels-like, humidity, dew point, wind, gusts,
+  pressure, cloud cover, UV and visibility.
+- Animated rain radar with the last two hours of RainViewer frames, a 30-minute
+  nowcast and NASA GIBS map tiles. Pan, zoom and play.
+- 7-day forecast and a 24-hour chart with rain probability, wind and UV.
+- Rain start nowcast: "Rain now" or "Rain in 15 min".
+- A comparison with the same hour yesterday.
+- Up to 8 saved places, with one active place at a time.
+
+### Health
+
+- Air quality: European AQI, US AQI, PM2.5, PM10 and ozone.
+- Pollen: grass, birch, alder, olive, ragweed and mugwort where the data exists
+  (Europe).
+- UV index with a short advice line.
+- Visibility and dew point.
+- Sea and surf near the coast: wave height, wave period, wave direction and sea
+  surface temperature.
+
+### Windows
+
+- Tray icon with Open, Refresh, Mini window, Pause, Snooze, Settings and Quit.
+- Mini window with temperature, condition, place and alert count. Drag it
+  anywhere; the position is saved.
+- Toast notifications with action buttons where Windows supports them.
+- Daily briefing at a time you choose.
+- Recent alert history.
+- Start with Windows (optional).
+- Text sizes of 100%, 125% and 150%.
+- High-contrast theme.
+
+### Look and feel
+
+Eight themes: Graphite, Slate, Ocean, Ember, Violet, Terminal, Paper and High
+contrast. You can also build a custom theme with your own colours and corners.
+
+## Screenshots
+
+| Radar | Forecast |
+| --- | --- |
+| ![Radar](docs/screenshots/radar.png) | ![Forecast](docs/screenshots/forecast.png) |
+
+| Health | Alerts |
+| --- | --- |
+| ![Health](docs/screenshots/health.png) | ![Alerts](docs/screenshots/alerts.png) |
+
+| Notification settings | Alert sounds |
+| --- | --- |
+| ![Notification settings](docs/screenshots/settings-notifications.png) | ![Alert sounds](docs/screenshots/settings-sounds.png) |
+
+| Tone picker | Mini window |
+| --- | --- |
+| ![Tone picker](docs/screenshots/tone-picker.png) | ![Mini window](docs/screenshots/mini-window.png) |
+
+More images are in [docs/screenshots](docs/screenshots).
+
+## Keyboard shortcuts
+
+| Shortcut | Action |
+| --- | --- |
+| Ctrl+1 ... Ctrl+7 | Dashboard, Radar, Forecast, Health, Alerts, Settings, What's new |
+| Ctrl+F | Search for a place |
+| Ctrl+M | Show or hide the mini window |
+| Ctrl+R or F5 | Refresh now |
+| Space | Play or pause the radar |
+| Esc | Close the current toast |
+
+## Tray and mini window
+
+The tray icon stays in the notification area while the app runs. Right-click it
+for Open, Refresh, Mini window, Pause, Snooze, Settings and Quit. The tooltip
+shows the current temperature and the number of alerts.
+
+Press **Ctrl+M**, use the tray menu, or turn on **Show the mini window** in
+Settings. The mini window stays above other windows. Drag it to move it.
+
+## Your alert sounds
+
+1. Open **Settings → Alert sounds**.
+2. Choose your own `.mp3` or `.wav` file for Tornado Warning, Severe Thunderstorm
+   Warning, Flash Flood Warning or Tsunami Warning. Your file always wins over a
+   built-in tone.
+3. Press **Choose tone...** to pick one of the 18 emergency patterns for all
+   other alerts, or leave it on **Auto** to use the country tone of the place you
+   watch.
+4. Press **Test** to hear the result.
+
+Supported formats: `.mp3` and `.wav`. Windows must be able to decode the file;
+the app tells you if it cannot. If a sound does not start, try a standard
+44.1 kHz MP3.
+
+## Languages and accessibility
+
+The interface is available in English, Spanish, German and French. Weather feed
+text stays in the language of the provider.
+
+Settings → Data and privacy has text sizes of 100%, 125% and 150%. The High
+contrast theme is in the theme list.
+
+## Data sources (all free)
+
+| Data | Source | Cost |
+| --- | --- | --- |
+| Forecast, current weather, rain nowcast, geocoding | [Open-Meteo](https://open-meteo.com) | Free, no key |
+| Air quality and pollen | [Open-Meteo Air Quality](https://open-meteo.com/en/docs/air-quality-api) | Free, no key |
+| Waves and sea temperature | [Open-Meteo Marine](https://open-meteo.com/en/docs/marine-weather-api) | Free, no key |
+| Radar frames | [RainViewer](https://www.rainviewer.com/api.html) | Free, no key |
+| Base map tiles | [NASA GIBS](https://www.earthdata.nasa.gov/eosdis/science-system-description/eosdis-components/gibs) | Public domain |
+| US warnings | [NWS / weather.gov](https://www.weather.gov/documentation/services-web-api) | Free, no key |
+| US severe-storm outlooks | [NOAA Storm Prediction Center](https://www.spc.noaa.gov/products/outlook/) | Public domain |
+| Canada alerts | [Environment and Climate Change Canada](https://api.weather.gc.ca/) | Free, no key |
+| Global disasters | [GDACS](https://www.gdacs.org/) | Free, no key |
+| Automatic location | [ipapi.co](https://ipapi.co/) | Free tier |
+
+## Install
+
+Download `WeatherAlertMonitor.exe` from the latest release and run it. The file
+includes Python and all libraries; there is no installer.
+
+Windows 10 or Windows 11 (64-bit) is required. The app is unsigned, so Windows
+SmartScreen may show a warning. Choose **More info → Run anyway** if you trust
+the download.
+
+## Run from source
+
+```bash
+python -m pip install pillow
+python main.py
+```
+
+Python 3.10 or newer. Tkinter ships with the standard Windows Python installer.
+
+## Build the .exe
+
+```powershell
+powershell -ExecutionPolicy Bypass -File build.ps1
+```
+
+or manually:
+
+```bash
+python -m pip install pyinstaller pillow
+python tools/make_icon.py
+python -m PyInstaller --noconfirm --clean WeatherAlertMonitor.spec
+```
+
+The result is `dist/WeatherAlertMonitor.exe` (single file, no console window).
+
+## Where settings are stored
+
+`%LOCALAPPDATA%\WeatherAlertMonitor\`
+
+- `settings.json` – places, units, refresh time, notification choices, sounds
+- `cache\` – weather cache and map tiles
+- `sounds\` – built-in tones and copies of your alert sounds
+- `logs\` – reserved for diagnostics
+
+Use **Settings → Data and privacy** to export your settings, import them on
+another PC, or reset the app.
+
+## Notes and limits
+
+- Radar coverage depends on the radar network near you. Outside radar coverage
+  the map still works.
+- Official government alerts are used where a free feed exists (US NWS, US SPC,
+  Canada ECCC, GDACS). Everywhere else the app derives warnings from the
+  forecast and marks them as **Forecast analysis**.
+- A tornado cannot be detected from a forecast. Tornado warnings come from the
+  official NWS feed and use your tornado sound when one is active.
+- Pollen data is only available in Europe. Marine data is only available near
+  the coast.
+- If the connection drops, the app retries every minute and keeps the last
+  report on screen.
+- The app checks GitHub for a new release about once a day. You can turn this off
+  in Settings.
+
+## License
+
+Free to use, copy and share. Weather data belongs to the providers listed above
+and keeps their terms.

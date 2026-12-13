@@ -1,0 +1,645 @@
+"""Turn official feeds and forecast data into one alert model.
+
+Two sources of truth:
+  * Official products (US NWS, GDACS) - used verbatim when available.
+  * Local analysis of Open-Meteo forecast data - gives worldwide coverage,
+    because many countries have no free alert API.
+"""
+from __future__ import annotations
+
+import hashlib
+import time
+from dataclasses import dataclass, field
+from datetime import datetime
+
+from .theme import SEVERITY_RANK
+
+
+@dataclass
+class Alert:
+    id: str
+    title: str
+    category: str = "other"
+    severity: str = "moderate"
+    source: str = "Forecast analysis"
+    headline: str = ""
+    description: str = ""
+    instruction: str = ""
+    area: str = ""
+    onset: str = ""
+    ends: str = ""
+    link: str = ""
+    distance_km: float | None = None
+    derived: bool = False
+    place: str = ""
+    sound: str = "generic"
+    icon: str = "alert"
+    extra: dict = field(default_factory=dict)
+
+    @property
+    def rank(self) -> int:
+        return SEVERITY_RANK.get(self.severity, 1)
+
+    def signature(self) -> str:
+        return self.id or hashlib.sha1(
+            f"{self.title}|{self.onset}|{self.area}".encode("utf-8")
+        ).hexdigest()[:16]
+
+
+CATEGORY_META = {
+    "tornado": ("Tornado", "tornado"),
+    "thunderstorm": ("Severe thunderstorm", "thunderstorm"),
+    "flood": ("Flood", "flood"),
+    "tsunami": ("Tsunami", "wave"),
+    "hurricane": ("Tropical cyclone", "hurricane"),
+    "wind": ("High wind", "wind"),
+    "heat": ("Extreme heat", "heat"),
+    "cold": ("Extreme cold", "cold"),
+    "snow": ("Winter weather", "snow"),
+    "ice": ("Ice", "snow"),
+    "fog": ("Fog", "fog"),
+    "rain": ("Heavy rain", "rain"),
+    "fire": ("Wildfire", "fire"),
+    "dust": ("Dust", "dust"),
+    "uv": ("UV radiation", "uv"),
+    "air": ("Air quality", "fog"),
+    "pollen": ("Pollen", "sun"),
+    "other": ("Weather alert", "alert"),
+}
+
+SOUND_FOR_CATEGORY = {
+    "tornado": "tornado",
+    "thunderstorm": "thunderstorm",
+    "flood": "flood",
+    "tsunami": "tsunami",
+    "hurricane": "hurricane",
+}
+
+
+def categorize(event: str, description: str = "") -> str:
+    name = (event or "").lower()
+    text = f"{event} {description[:400]}".lower()
+    if "tornado" in name or "tornado" in text:
+        return "tornado"
+    if "tsunami" in name or "tsunami" in text:
+        return "tsunami"
+    if "thunderstorm" in name or "tstm" in name or "squall" in name:
+        return "thunderstorm"
+    if any(w in name for w in ("hurricane", "typhoon", "cyclone", "tropical storm")):
+        return "hurricane"
+    if "flash flood" in text or "flood" in text or "inundation" in text or "storm surge" in text:
+        return "flood"
+    if "thunderstorm" in text or "tstm" in text:
+        return "thunderstorm"
+    if any(w in text for w in ("hurricane", "typhoon", "cyclone", "tropical storm")):
+        return "hurricane"
+    if "ice" in text or "freezing rain" in text or "sleet" in text:
+        return "ice"
+    if any(w in text for w in ("snow", "blizzard", "winter storm", "winter weather", "snowfall")):
+        return "snow"
+    if "fog" in text or "visibility" in text:
+        return "fog"
+    if "heat" in text or "hot" in text:
+        return "heat"
+    if any(w in text for w in ("cold", "freeze", "frost", "chill")):
+        return "cold"
+    if "wind" in text or "gale" in text:
+        return "wind"
+    if "fire" in text or "smoke" in text:
+        return "fire"
+    if "dust" in text or "sand" in text:
+        return "dust"
+    if "rain" in text or "precipitation" in text:
+        return "rain"
+    if "uv" in text or "radiation" in text:
+        return "uv"
+    return "other"
+
+
+def sound_for(category: str) -> str:
+    return SOUND_FOR_CATEGORY.get(category, "generic")
+
+
+# ------------------------------------------------------------------ official
+def from_nws(raw: dict) -> Alert:
+    event = raw.get("event") or "Weather alert"
+    desc = raw.get("description") or ""
+    category = categorize(event, desc)
+    severity = (raw.get("severity") or "Moderate").lower()
+    if severity not in SEVERITY_RANK:
+        severity = "moderate"
+    title = event if event.lower().startswith("weather") else event
+    return Alert(
+        id=raw.get("id") or f"nws-{category}-{title}",
+        title=title,
+        category=category,
+        severity=severity,
+        source="National Weather Service",
+        headline=raw.get("headline") or event,
+        description=desc,
+        instruction=raw.get("instruction") or "",
+        area=raw.get("area") or "",
+        onset=raw.get("onset") or "",
+        ends=raw.get("ends") or "",
+        link=raw.get("url") or "https://www.weather.gov",
+        sound=sound_for(category),
+        derived=False,
+        icon=CATEGORY_META.get(category, CATEGORY_META["other"])[1],
+    )
+
+
+def from_gdacs(raw: dict) -> Alert:
+    etype = (raw.get("type") or "").upper()
+    level = (raw.get("alertlevel") or "Green").lower()
+    severity = {"red": "extreme", "orange": "severe", "green": "moderate"}.get(level, "moderate")
+    category = {"TC": "hurricane", "FL": "flood", "WF": "fire", "TS": "tsunami",
+                "DR": "other"}.get(etype, "other")
+    dist = raw.get("distance_km")
+    where = f"{dist:.0f} km away" if isinstance(dist, (int, float)) else ""
+    name = raw.get("name") or raw.get("event") or "Disaster"
+    return Alert(
+        id=raw.get("id") or f"gdacs-{name}",
+        title=f"{CATEGORY_META.get(category, CATEGORY_META['other'])[0]}: {name}",
+        category=category,
+        severity=severity,
+        source="GDACS (worldwide)",
+        headline=raw.get("description") or name,
+        description=raw.get("description") or "",
+        area=where,
+        onset=str(raw.get("from") or ""),
+        ends=str(raw.get("to") or ""),
+        link=raw.get("url") or "https://www.gdacs.org",
+        distance_km=dist if isinstance(dist, (int, float)) else None,
+        derived=False,
+        sound=sound_for(category),
+        icon=CATEGORY_META.get(category, CATEGORY_META["other"])[1],
+    )
+
+
+def from_spc(raw: dict) -> Alert:
+    """US Storm Prediction Center Day 1 outlook (official)."""
+    label = (raw.get("label") or "SLGT").upper()
+    names = {"SLGT": "Slight", "ENH": "Enhanced", "MDT": "Moderate", "HIGH": "High"}
+    name = raw.get("name") or f"{names.get(label, label)} Risk"
+    severity = "extreme" if label in ("MDT", "HIGH") else "severe"
+    stamp = (raw.get("valid") or "")[:10] or time.strftime("%Y-%m-%d")
+    return Alert(
+        id=f"spc-{label}-{stamp}",
+        title=f"Storm risk: {names.get(label, label)}",
+        category="thunderstorm",
+        severity=severity,
+        source="Storm Prediction Center",
+        headline=f"{name} for your area today",
+        description=f"The Storm Prediction Center shows a {name} of severe thunderstorms "
+                    f"for your area. This is an outlook, not a warning. Strong wind, hail "
+                    f"and tornadoes are possible if storms form.",
+        instruction="Review your severe weather plan. Check the SPC outlook for details.",
+        area="SPC Day 1 outlook",
+        onset=raw.get("valid") or "",
+        ends=raw.get("expire") or "",
+        link="https://www.spc.noaa.gov/products/outlook/",
+        derived=False,
+        sound="thunderstorm",
+        icon="thunderstorm",
+    )
+
+
+def from_eccc(raw: dict) -> Alert:
+    """Environment Canada weather alert (official)."""
+    event = (raw.get("alert_name_en") or "Weather alert").strip()
+    text = raw.get("alert_text_en") or ""
+    category = categorize(event, text)
+    risk = (raw.get("risk_colour_en") or "").lower()
+    severity = {"red": "extreme", "orange": "severe", "yellow": "moderate"}.get(risk)
+    if severity is None:
+        atype = (raw.get("alert_type") or "").lower()
+        severity = "severe" if atype == "warning" else "moderate" if atype == "watch" else "minor"
+    area = " ".join(p for p in (raw.get("feature_name_en"), raw.get("province")) if p)
+    return Alert(
+        id=f"eccc-{raw.get('feature_id') or ''}-{raw.get('alert_code') or ''}-{raw.get('publication_datetime') or ''}",
+        title=event.title(),
+        category=category,
+        severity=severity,
+        source="Environment Canada",
+        headline=area or event.title(),
+        description=text,
+        instruction="",
+        area=area,
+        onset=raw.get("publication_datetime") or "",
+        ends=raw.get("expiration_datetime") or "",
+        link="https://weather.gc.ca/warnings/index_e.html",
+        derived=False,
+        sound=sound_for(category),
+        icon=CATEGORY_META.get(category, CATEGORY_META["other"])[1],
+    )
+
+
+# ------------------------------------------------------------------ derived
+def _mk(title, category, severity, headline, description, instruction="", onset="", ends="", key=""):
+    digest = hashlib.sha1(f"{category}|{headline}|{onset}".encode("utf-8")).hexdigest()[:12]
+    stamp = (onset or "")[:10] or time.strftime("%Y-%m-%d")
+    return Alert(
+        id=f"fc-{category}-{stamp}-{digest}",
+        title=title,
+        category=category,
+        severity=severity,
+        source="Forecast analysis",
+        headline=headline,
+        description=description,
+        instruction=instruction,
+        onset=onset,
+        ends=ends,
+        derived=True,
+        sound=sound_for(category),
+        icon=CATEGORY_META.get(category, CATEGORY_META["other"])[1],
+        extra={"key": key},
+    )
+
+
+def _max_window(values: list, window: int) -> tuple[float, int]:
+    best, index = 0.0, 0
+    vals = [v if isinstance(v, (int, float)) else 0.0 for v in values]
+    for i in range(max(0, len(vals) - window + 1)):
+        total = sum(vals[i:i + window])
+        if total > best:
+            best, index = total, i
+    return best, index
+
+
+def _pick(values: list, index: int):
+    try:
+        return values[min(index, len(values) - 1)]
+    except (IndexError, TypeError):
+        return None
+
+
+def derive_alerts(weather: dict, place: dict) -> list[Alert]:
+    out: list[Alert] = []
+    hourly = weather.get("hourly") or {}
+    current = weather.get("current") or {}
+    times = hourly.get("time") or []
+    if not times:
+        return out
+    window = 24
+
+    def clip(key):
+        return (hourly.get(key) or [])[:window]
+
+    precip = clip("precip")
+    snow = clip("snow")
+    gust = clip("gust")
+    feels = clip("feels")
+    temp = clip("temp")
+    code = clip("code")
+    vis = clip("visibility")
+    cape = clip("cape")
+
+    def when(i):
+        return times[i] if 0 <= i < len(times) else ""
+
+    def end_at(i, hours=3):
+        j = min(len(times) - 1, i + hours)
+        return times[j] if 0 <= j < len(times) else ""
+
+    # --- thunderstorm -------------------------------------------------
+    storm_idx = [i for i, c in enumerate(code) if isinstance(c, (int, float)) and c >= 95]
+    if storm_idx:
+        i = storm_idx[0]
+        g = _pick(gust, i) or 0
+        p = _pick(precip, i) or 0
+        c = _pick(code, i) or 95
+        hard = g >= 90 or p >= 15 or c >= 96
+        if hard:
+            out.append(_mk(
+                "Severe Thunderstorm Warning", "thunderstorm", "severe",
+                f"Severe storms possible from {when(i)[11:16]}",
+                f"Forecast model shows thunderstorm activity with wind gusts near {g:.0f} km/h "
+                f"and rain of about {p:.1f} mm in an hour.",
+                "Move indoors and stay away from windows. Delay outdoor plans. Expect lightning, "
+                "heavy rain and sudden strong wind.",
+                onset=when(i), ends=end_at(storm_idx[-1], 2), key="storm",
+            ))
+        else:
+            out.append(_mk(
+                "Thunderstorm Advisory", "thunderstorm", "minor",
+                f"Thunderstorms possible around {when(i)[11:16]}",
+                f"Scattered thunderstorms are in the forecast with gusts near {g:.0f} km/h.",
+                "Keep an eye on the sky and have a plan to move indoors.",
+                onset=when(i), ends=end_at(storm_idx[-1], 2), key="storm",
+            ))
+
+    # --- rain / flood -------------------------------------------------
+    best1, i1 = _max_window(precip, 1)
+    best3, i3 = _max_window(precip, 3)
+    total24 = sum(v for v in precip if isinstance(v, (int, float)))
+    if best1 >= 20 or best3 >= 40:
+        i = min([i1, i3]) if best1 >= 20 and best3 >= 40 else (i1 if best1 >= 20 else i3)
+        out.append(_mk(
+            "Flash Flood Warning", "flood", "severe",
+            f"Very heavy rain expected near {when(i)[11:16]}",
+            f"Up to {max(best1, best3):.0f} mm of rain is possible in a short period. "
+            "Small rivers, underpasses and low roads can flood quickly.",
+            "Do not drive through flooded roads. Move away from streams and low ground. "
+            "Turn around, don't drown.",
+            onset=when(i), ends=end_at(i, 6), key="flashflood",
+        ))
+    elif total24 >= 60:
+        out.append(_mk(
+            "Flood Watch", "flood", "moderate",
+            f"Wet period: {total24:.0f} mm of rain in 24 h",
+            "Sustained rain may cause river and surface flooding in low areas.",
+            "Check local rivers and avoid low roads during heavy bursts.",
+            onset=times[0] if times else "", ends=end_at(min(23, len(times) - 1)), key="flood",
+        ))
+
+    # --- wind ---------------------------------------------------------
+    best_gust, ig = _max_window(gust, 1)
+    if best_gust >= 100:
+        out.append(_mk(
+            "High Wind Warning", "wind", "severe",
+            f"Damaging gusts near {best_gust:.0f} km/h",
+            f"Wind gusts may reach {best_gust:.0f} km/h around {when(ig)[11:16]}. "
+            "Loose objects can be thrown and branches can break.",
+            "Secure loose items outside. Avoid trees and scaffolding. Delay high-sided vehicle trips.",
+            onset=when(ig), ends=end_at(ig, 6), key="wind",
+        ))
+    elif best_gust >= 75:
+        out.append(_mk(
+            "Wind Advisory", "wind", "moderate",
+            f"Strong gusts up to {best_gust:.0f} km/h",
+            "It will be windy with strong gusts in exposed places.",
+            "Tie down light objects and take care when driving high-sided vehicles.",
+            onset=when(ig), ends=end_at(ig, 6), key="wind",
+        ))
+
+    # --- heat / cold --------------------------------------------------
+    hottest = max((v for v in feels if isinstance(v, (int, float))), default=None)
+    if hottest is not None and hottest >= 40:
+        idx = next((i for i, v in enumerate(feels) if isinstance(v, (int, float)) and v == hottest), 0)
+        out.append(_mk(
+            "Extreme Heat Warning", "heat", "severe",
+            f"Feels like {hottest:.0f}°C",
+            f"Apparent temperature may reach {hottest:.0f}°C around {when(idx)[11:16]}. "
+            "Heat illness is likely with long exposure.",
+            "Drink water often, avoid the sun at midday and check on older people and pets.",
+            onset=when(idx), ends=end_at(idx, 8), key="heat",
+        ))
+    elif hottest is not None and hottest >= 35:
+        out.append(_mk(
+            "Heat Advisory", "heat", "moderate",
+            f"Hot: feels like {hottest:.0f}°C",
+            "High heat and humidity for this location.",
+            "Take breaks in the shade and keep hydrated.",
+            onset=times[0], ends=end_at(min(23, len(times) - 1)), key="heat",
+        ))
+
+    coldest = min((v for v in feels if isinstance(v, (int, float))), default=None)
+    if coldest is not None and coldest <= -25:
+        idx = next((i for i, v in enumerate(feels) if isinstance(v, (int, float)) and v == coldest), 0)
+        out.append(_mk(
+            "Extreme Cold Warning", "cold", "severe",
+            f"Feels like {coldest:.0f}°C",
+            "Frostbite can occur on exposed skin in a short time.",
+            "Cover all skin, limit time outside and keep pets indoors.",
+            onset=when(idx), ends=end_at(idx, 10), key="cold",
+        ))
+    elif coldest is not None and coldest <= -15:
+        out.append(_mk(
+            "Cold Advisory", "cold", "moderate",
+            f"Very cold: feels like {coldest:.0f}°C",
+            "Low apparent temperatures are expected.",
+            "Dress in layers and watch for icy patches.",
+            onset=times[0], ends=end_at(min(23, len(times) - 1)), key="cold",
+        ))
+
+    # --- snow / ice ---------------------------------------------------
+    snow24 = sum(v for v in snow if isinstance(v, (int, float)))
+    if snow24 >= 10:
+        idx = next((i for i, v in enumerate(snow) if isinstance(v, (int, float)) and v >= 1.5), 0)
+        out.append(_mk(
+            "Winter Storm Warning", "snow", "severe",
+            f"Heavy snow: {snow24:.0f} cm in 24 h",
+            f"Snowfall near {snow24:.0f} cm is possible in the next 24 hours. Travel can become difficult.",
+            "Delay unnecessary travel. Carry warm clothes and a phone charger if you must drive.",
+            onset=when(idx), ends=end_at(idx, 12), key="snow",
+        ))
+    elif snow24 >= 4:
+        out.append(_mk(
+            "Snow Advisory", "snow", "moderate",
+            f"Snowfall up to {snow24:.0f} cm",
+            "Light to moderate snow may make roads slippery.",
+            "Allow extra travel time and watch for ice on bridges.",
+            onset=times[0], ends=end_at(min(23, len(times) - 1)), key="snow",
+        ))
+    if any(isinstance(c, (int, float)) and c in (66, 67) for c in code):
+        i = next(i for i, c in enumerate(code) if isinstance(c, (int, float)) and c in (66, 67))
+        out.append(_mk(
+            "Ice Storm Warning", "ice", "severe",
+            "Freezing rain expected",
+            "Freezing rain can glaze roads, steps and power lines.",
+            "Avoid driving and walking on untreated surfaces. Charge your phone in case of power cuts.",
+            onset=when(i), ends=end_at(i, 6), key="ice",
+        ))
+
+    # --- fog ----------------------------------------------------------
+    vis_vals = [v for v in vis if isinstance(v, (int, float))]
+    if vis_vals and min(vis_vals) <= 400:
+        i = next(i for i, v in enumerate(vis) if isinstance(v, (int, float)) and v <= 400)
+        out.append(_mk(
+            "Dense Fog Advisory", "fog", "moderate",
+            f"Visibility near {min(vis_vals):.0f} m",
+            "Dense fog can reduce visibility quickly, especially near water and in valleys.",
+            "Use low-beam lights, slow down and keep a large gap to the car in front.",
+            onset=when(i), ends=end_at(i, 4), key="fog",
+        ))
+
+    # --- UV -----------------------------------------------------------
+    uv_max = (weather.get("daily", {}).get("uv_max") or [None])[0]
+    if isinstance(uv_max, (int, float)) and uv_max >= 11:
+        out.append(_mk(
+            "Extreme UV Alert", "uv", "moderate",
+            f"UV index {uv_max:.0f}",
+            "UV radiation is extreme at midday. Skin can burn quickly.",
+            "Use sunscreen, a hat and sunglasses. Stay in shade near midday.",
+            onset=times[0], ends="", key="uv",
+        ))
+
+    # --- cyclone hint from pressure ----------------------------------
+    pressure = current.get("pressure")
+    gust_now = current.get("gust") or 0
+    if isinstance(pressure, (int, float)) and pressure <= 975 and gust_now >= 110:
+        out.append(_mk(
+            "Storm Warning", "hurricane", "extreme",
+            f"Very low pressure: {pressure:.0f} hPa",
+            "A deep low pressure system with storm-force gusts is nearby.",
+            "Stay indoors, keep away from windows and follow local authority advice.",
+            onset=times[0], ends=end_at(min(12, len(times) - 1)), key="storm",
+        ))
+
+    # keep the strongest of each category, cap at 4 to stay useful
+    out.sort(key=lambda a: (-a.rank, a.title))
+    seen, final = set(), []
+    for alert in out:
+        if alert.category in seen:
+            continue
+        seen.add(alert.category)
+        final.append(alert)
+    return final[:4]
+
+
+# ------------------------------------------------------------------ health
+POLLEN_FIELDS = ("grass_pollen", "birch_pollen", "alder_pollen", "olive_pollen",
+                 "ragweed_pollen", "mugwort_pollen")
+
+
+def derive_health_alerts(air: dict | None) -> list[Alert]:
+    """Air quality and pollen alerts from the free Open-Meteo air feed."""
+    out: list[Alert] = []
+    if not air:
+        return out
+    cur = air.get("current") or {}
+    us = cur.get("us_aqi")
+    eu = cur.get("european_aqi")
+
+    def make(title, category, severity, headline, description, instruction):
+        digest = hashlib.sha1(f"{title}|{headline}|{onset}".encode("utf-8")).hexdigest()[:12]
+        stamp = time.strftime("%Y-%m-%d")
+        return Alert(
+            id=f"air-{category}-{stamp}-{digest}", title=title, category=category,
+            severity=severity, source="Air quality (Open-Meteo)", headline=headline,
+            description=description, instruction=instruction, onset=onset, ends="",
+            derived=True, sound="generic", icon=CATEGORY_META[category][1],
+        )
+
+    onset = cur.get("time") or ""
+    if isinstance(us, (int, float)):
+        if us >= 200:
+            out.append(make("Air quality: very unhealthy", "air", "extreme",
+                            f"US AQI {us:.0f}",
+                            "Air pollution is very high. Long exposure is risky for everyone.",
+                            "Stay indoors with windows closed. Use a filter if you have one."))
+        elif us >= 150:
+            out.append(make("Air quality: unhealthy", "air", "severe",
+                            f"US AQI {us:.0f}",
+                            "Air pollution is high. Everyone may feel effects; sensitive people feel more.",
+                            "Reduce long or hard activity outside. Move exercise indoors."))
+        elif us >= 100:
+            out.append(make("Air quality: poor", "air", "moderate",
+                            f"US AQI {us:.0f}",
+                            "Air pollution is raised. Sensitive people may feel effects.",
+                            "Sensitive people should take breaks and reduce hard exercise outside."))
+    elif isinstance(eu, (int, float)):
+        if eu >= 80:
+            sev, title = "severe", "Air quality: very poor"
+        elif eu >= 60:
+            sev, title = "moderate", "Air quality: poor"
+        elif eu >= 40:
+            sev, title = "minor", "Air quality: moderate"
+        else:
+            sev = None
+        if sev:
+            out.append(make(title, "air", sev, f"European AQI {eu:.0f}",
+                            "Air pollution is raised for this place.",
+                            "Check local advice and reduce hard exercise outside if you are sensitive."))
+
+    pollens = {k: cur.get(k) for k in POLLEN_FIELDS if isinstance(cur.get(k), (int, float))}
+    if pollens:
+        label, top = max(pollens.items(), key=lambda kv: kv[1])
+        if top >= 50:
+            names = {"grass_pollen": "Grass", "birch_pollen": "Birch", "alder_pollen": "Alder",
+                     "olive_pollen": "Olive", "ragweed_pollen": "Ragweed", "mugwort_pollen": "Mugwort"}
+            sev = "severe" if top >= 200 else "moderate"
+            out.append(make("High pollen", "pollen", sev, f"{names.get(label, label)} pollen is high",
+                            f"Pollen count is {top:.0f} grains/m3. Dry, windy weather raises it.",
+                            "Keep windows closed in the morning. Shower after time outside."))
+    return out
+
+
+# ------------------------------------------------------------------ combine
+def build_alerts(weather: dict | None, place: dict, nws: list | None = None,
+                 gdacs: list | None = None, spc: dict | None = None,
+                 eccc: list | None = None, air: dict | None = None) -> list[Alert]:
+    alerts: list[Alert] = []
+    for raw in nws or []:
+        try:
+            alerts.append(from_nws(raw))
+        except Exception:
+            continue
+    for raw in gdacs or []:
+        try:
+            alerts.append(from_gdacs(raw))
+        except Exception:
+            continue
+    if spc:
+        try:
+            alerts.append(from_spc(spc))
+        except Exception:
+            pass
+    for raw in eccc or []:
+        try:
+            alerts.append(from_eccc(raw))
+        except Exception:
+            continue
+    if weather:
+        try:
+            alerts.extend(derive_alerts(weather, place))
+        except Exception:
+            pass
+    try:
+        alerts.extend(derive_health_alerts(air))
+    except Exception:
+        pass
+
+    # de-duplicate: official wins over derived for the same category
+    official_cats = {a.category for a in alerts if not a.derived}
+    merged: list[Alert] = []
+    for alert in alerts:
+        if alert.derived and alert.category in official_cats:
+            continue
+        merged.append(alert)
+    merged.sort(key=lambda a: (-a.rank, a.title.lower()))
+    return merged
+
+
+def in_quiet_hours(settings, now=None) -> bool:
+    rule = settings.get("quiet_hours", {}) or {}
+    if not rule.get("enabled"):
+        return False
+    start = str(rule.get("start") or "22:00")
+    end = str(rule.get("end") or "07:00")
+    current = (now or datetime.now()).strftime("%H:%M")
+    if start <= end:
+        return start <= current < end
+    return current >= start or current < end
+
+
+def filter_for_notifications(alerts: list[Alert], settings) -> list[Alert]:
+    if float(settings.get("snooze_until", 0) or 0) > time.time():
+        return []
+    min_sev = settings.get("notify_min_severity", "minor")
+    floor = SEVERITY_RANK.get(min_sev, 0)
+    allow_official = settings.get("notify_official", True)
+    allow_derived = settings.get("notify_derived", True)
+    types = settings.get("notify_types", {}) or {}
+    quiet = in_quiet_hours(settings)
+    quiet_allow = (settings.get("quiet_hours", {}) or {}).get("allow_extreme", True)
+    fresh = []
+    for alert in alerts:
+        if alert.rank < floor:
+            continue
+        if not types.get(alert.category, True):
+            continue
+        if quiet and not (quiet_allow and alert.rank >= 3):
+            continue
+        if alert.derived and not allow_derived:
+            continue
+        if not alert.derived and not allow_official:
+            continue
+        if settings.was_seen(alert.signature()):
+            continue
+        fresh.append(alert)
+    return fresh
+
+
+def now_iso() -> str:
+    return datetime.now().astimezone().isoformat(timespec="minutes")

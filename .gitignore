@@ -1,0 +1,12 @@
+__pycache__/
+*.py[cod]
+*.spec.bak
+build/*
+!build/version_info.txt
+dist/
+*.egg-info/
+.venv/
+venv/
+*.log
+*.tmp
+.env
