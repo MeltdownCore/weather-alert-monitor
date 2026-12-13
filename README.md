@@ -13,7 +13,7 @@ No account. No API key. No payment. No tracking.
 
 ## What is new in 1.2
 
-**1.2.2:** the app icon now appears on every window and the taskbar, and the exe is 13 MB instead of 18.7 MB.
+**1.2.2:** the app icon now appears on the app windows and the taskbar, and the exe is 13 MB instead of 18.7 MB.
 
 **1.2.1:** places load in parallel, the 8-place limit is enforced, and more labels follow the selected language.
 
