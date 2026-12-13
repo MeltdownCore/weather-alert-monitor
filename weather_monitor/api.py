@@ -211,6 +211,22 @@ def _normalise_weather(data: dict) -> dict:
     def hcut(key):
         return _series(hourly, key)[start:]
 
+    # The hourly request needs one past day for yesterday's temperature, but
+    # that past day also appears in the daily arrays. Start the week at the
+    # place's local date so index 0 is today, not yesterday.
+    daily_times = _series(daily, "time")
+    today_key = str(now_local)[:10]
+    if not today_key:
+        today_key = (datetime.now(timezone.utc) + timedelta(seconds=offset)).date().isoformat()
+    day_start = 0
+    for i, day in enumerate(daily_times):
+        if str(day)[:10] >= today_key:
+            day_start = i
+            break
+
+    def dcut(key):
+        return _series(daily, key)[day_start:]
+
     norm = {
         "fetched_at": time.time(),
         "timezone": data.get("timezone", "UTC"),
@@ -257,21 +273,21 @@ def _normalise_weather(data: dict) -> dict:
             "prob": _series(data.get("minutely_15") or {}, "precipitation_probability"),
         },
         "daily": {
-            "time": _series(daily, "time"),
-            "code": _series(daily, "weather_code"),
-            "tmax": _series(daily, "temperature_2m_max"),
-            "tmin": _series(daily, "temperature_2m_min"),
-            "feels_max": _series(daily, "apparent_temperature_max"),
-            "sunrise": _series(daily, "sunrise"),
-            "sunset": _series(daily, "sunset"),
-            "precip_sum": _series(daily, "precipitation_sum"),
-            "rain_sum": _series(daily, "rain_sum"),
-            "snow_sum": _series(daily, "snowfall_sum"),
-            "prob_max": _series(daily, "precipitation_probability_max"),
-            "wind_max": _series(daily, "wind_speed_10m_max"),
-            "gust_max": _series(daily, "wind_gusts_10m_max"),
-            "wind_dir": _series(daily, "wind_direction_10m_dominant"),
-            "uv_max": _series(daily, "uv_index_max"),
+            "time": dcut("time"),
+            "code": dcut("weather_code"),
+            "tmax": dcut("temperature_2m_max"),
+            "tmin": dcut("temperature_2m_min"),
+            "feels_max": dcut("apparent_temperature_max"),
+            "sunrise": dcut("sunrise"),
+            "sunset": dcut("sunset"),
+            "precip_sum": dcut("precipitation_sum"),
+            "rain_sum": dcut("rain_sum"),
+            "snow_sum": dcut("snowfall_sum"),
+            "prob_max": dcut("precipitation_probability_max"),
+            "wind_max": dcut("wind_speed_10m_max"),
+            "gust_max": dcut("wind_gusts_10m_max"),
+            "wind_dir": dcut("wind_direction_10m_dominant"),
+            "uv_max": dcut("uv_index_max"),
         },
     }
     norm["summary"] = _build_summary(norm)

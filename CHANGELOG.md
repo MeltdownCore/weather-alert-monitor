@@ -3,6 +3,13 @@
 All notable changes to Weather Alert Monitor are listed here.
 The format follows Keep a Changelog, and the version numbers follow Semantic Versioning.
 
+## 1.2.3 - 2026-12-13
+
+### Fixed
+- The forecast week now starts on the local date. It no longer shows yesterday as "Today".
+- Today's high, low, rain, UV, wind and sun times now use today's data.
+- The dashboard week starts on the same day as the forecast page.
+
 ## 1.2.2 - 2026-12-13
 
 ### Added
