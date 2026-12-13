@@ -533,49 +533,62 @@ class WeatherApp(tk.Tk):
 
     def _fetch_job(self, seq, places):
         active_key = self.settings.place_key(self.settings.place)
+        results = api.parallel_map(
+            lambda place: self._fetch_place(place, active_key), places, workers=4)
         payload = {"active": None, "others": {}, "error": ""}
-        for place in places:
+        for place, result in zip(places, results):
             key = self.settings.place_key(place)
-            item = {"weather": None, "nws": [], "gdacs": [], "spc": None,
-                    "eccc": [], "air": None, "marine": None}
-            error = ""
-            try:
-                item["weather"] = api.fetch_weather(place["lat"], place["lon"])
-            except Exception as exc:
-                error = str(exc)
-            try:
-                item["nws"] = api.fetch_nws_alerts(place["lat"], place["lon"])
-            except Exception:
-                item["nws"] = []
-            try:
-                item["gdacs"] = api.fetch_gdacs_alerts(place["lat"], place["lon"], 600)
-            except Exception:
-                item["gdacs"] = []
-            try:
-                item["spc"] = api.fetch_spc(place["lat"], place["lon"])
-            except Exception:
-                item["spc"] = None
-            try:
-                item["eccc"] = api.fetch_eccc_alerts(place["lat"], place["lon"])
-            except Exception:
-                item["eccc"] = []
+            if result is None:
+                item, error = self._blank_item(), "Could not load this place"
+            else:
+                _key, item, error = result
             if key == active_key:
-                try:
-                    item["air"] = api.fetch_air(place["lat"], place["lon"])
-                except Exception:
-                    item["air"] = None
-                try:
-                    item["marine"] = api.fetch_marine(place["lat"], place["lon"])
-                except Exception:
-                    item["marine"] = None
                 payload["active"] = item
                 payload["error"] = error
             else:
                 payload["others"][key] = item
         if payload["active"] is None:
-            payload["active"] = {"weather": None, "nws": [], "gdacs": [], "spc": None,
-                                 "eccc": [], "air": None, "marine": None}
+            payload["active"] = self._blank_item()
         self.queue.put(("data", seq, payload))
+
+    @staticmethod
+    def _blank_item() -> dict:
+        return {"weather": None, "nws": [], "gdacs": [], "spc": None,
+                "eccc": [], "air": None, "marine": None}
+
+    def _fetch_place(self, place, active_key):
+        item = self._blank_item()
+        error = ""
+        try:
+            item["weather"] = api.fetch_weather(place["lat"], place["lon"])
+        except Exception as exc:
+            error = str(exc)
+        try:
+            item["nws"] = api.fetch_nws_alerts(place["lat"], place["lon"])
+        except Exception:
+            item["nws"] = []
+        try:
+            item["gdacs"] = api.fetch_gdacs_alerts(place["lat"], place["lon"], 600)
+        except Exception:
+            item["gdacs"] = []
+        try:
+            item["spc"] = api.fetch_spc(place["lat"], place["lon"])
+        except Exception:
+            item["spc"] = None
+        try:
+            item["eccc"] = api.fetch_eccc_alerts(place["lat"], place["lon"])
+        except Exception:
+            item["eccc"] = []
+        if self.settings.place_key(place) == active_key:
+            try:
+                item["air"] = api.fetch_air(place["lat"], place["lon"])
+            except Exception:
+                item["air"] = None
+            try:
+                item["marine"] = api.fetch_marine(place["lat"], place["lon"])
+            except Exception:
+                item["marine"] = None
+        return self.settings.place_key(place), item, error
 
     def _poll(self):
         try:

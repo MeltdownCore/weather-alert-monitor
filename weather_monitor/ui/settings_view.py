@@ -481,18 +481,21 @@ class SettingsPage(tk.Frame):
                         "Toasts appear even when the app is hidden", "bell", theme.WARN)
         notif.pack(fill="x", pady=(0, 12))
         self.notif_section = notif
-        self.notify_toggle = self._toggle_row(notif, "Show Windows notifications",
-                                              self.app.settings.get("notifications", True),
-                                              self._set_notifications)
-        self.official_toggle = self._toggle_row(notif, "Official warnings (NWS, GDACS)",
-                                                self.app.settings.get("notify_official", True),
-                                                lambda v: self._set_flag("notify_official", v))
-        self.derived_toggle = self._toggle_row(notif, "Forecast alerts (worldwide)",
-                                               self.app.settings.get("notify_derived", True),
-                                               lambda v: self._set_flag("notify_derived", v))
+        self.notify_toggle = self._toggle_row(
+            notif, i18n.t("settings.show_notifications"),
+            self.app.settings.get("notifications", True), self._set_notifications)
+        self.official_toggle = self._toggle_row(
+            notif, i18n.t("settings.official_warnings"),
+            self.app.settings.get("notify_official", True),
+            lambda v: self._set_flag("notify_official", v))
+        self.derived_toggle = self._toggle_row(
+            notif, i18n.t("settings.forecast_alerts"),
+            self.app.settings.get("notify_derived", True),
+            lambda v: self._set_flag("notify_derived", v))
         sev_row = tk.Frame(notif.content, bg=notif.fill)
         sev_row.pack(fill="x", pady=(8, 0))
-        label(sev_row, "Minimum severity", 9, fg=theme.TEXT_SOFT, bg=notif.fill).pack(side="left")
+        label(sev_row, i18n.t("settings.min_severity"), 9, fg=theme.TEXT_SOFT,
+              bg=notif.fill).pack(side="left")
         self.sev_seg = Segmented(sev_row, [("minor", "All"), ("moderate", "Moderate+"),
                                            ("severe", "Severe+"), ("extreme", "Extreme")],
                                  self.app.settings.get("notify_min_severity", "minor"),
@@ -530,11 +533,13 @@ class SettingsPage(tk.Frame):
         self.quiet_toggle = Toggle(quiet_row, quiet.get("enabled", False),
                                    self._set_quiet_enabled, bg=notif.fill)
         self.quiet_toggle.pack(side="left", padx=(8, 0))
-        label(quiet_row, "from", 8, fg=theme.MUTED, bg=notif.fill).pack(side="left", padx=(18, 4))
+        label(quiet_row, i18n.t("settings.quiet_from"), 8, fg=theme.MUTED,
+              bg=notif.fill).pack(side="left", padx=(18, 4))
         self.quiet_start = self._time_entry(quiet_row, quiet.get("start", "22:00"),
                                             lambda v: self._save_quiet("start", v,
                                                                        self.quiet_start))
-        label(quiet_row, "to", 8, fg=theme.MUTED, bg=notif.fill).pack(side="left", padx=4)
+        label(quiet_row, i18n.t("settings.quiet_to"), 8, fg=theme.MUTED,
+              bg=notif.fill).pack(side="left", padx=4)
         self.quiet_end = self._time_entry(quiet_row, quiet.get("end", "07:00"),
                                           lambda v: self._save_quiet("end", v,
                                                                      self.quiet_end))
@@ -568,7 +573,7 @@ class SettingsPage(tk.Frame):
         self.sound_section = snd
         eth = tk.Frame(snd.content, bg=snd.fill)
         eth.pack(fill="x", pady=(0, 6))
-        label(eth, "Use the country emergency tone for severe alerts", 9, fg=theme.TEXT_SOFT,
+        label(eth, i18n.t("settings.tone_note"), 9, fg=theme.TEXT_SOFT,
               bg=snd.fill).pack(side="left")
         self.emergency_toggle = Toggle(eth, self.app.settings.get("emergency_tone", True),
                                         self._set_emergency, bg=snd.fill)
@@ -590,8 +595,9 @@ class SettingsPage(tk.Frame):
             str(volume), self._set_volume)
         test_row = tk.Frame(snd.content, bg=snd.fill)
         test_row.pack(fill="x", pady=(0, 4))
-        PillButton(test_row, "Test emergency tone", command=self._test_emergency, height=28,
-                   variant="ghost", font=theme.font(8, "bold")).pack(side="left")
+        PillButton(test_row, i18n.t("settings.test_tone"), command=self._test_emergency,
+                   height=28, variant="ghost",
+                   font=theme.font(8, "bold")).pack(side="left")
         self.emergency_note = label(test_row, "", 8, fg=theme.MUTED, bg=snd.fill)
         self.emergency_note.pack(side="left", padx=(10, 0))
         self.sound_rows = []

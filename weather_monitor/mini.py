@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import tkinter as tk
 
-from . import theme
+from . import i18n, theme
 from .ui import paint
 from .ui.icons import draw_icon
 from .utils import fmt_temp, short_place
@@ -64,10 +64,10 @@ class MiniWindow(tk.Toplevel):
         tw = 24 + (len(temp) * 15 if len(temp) > 3 else 34)
         c.create_text(tw, 32, text="°" + ("F" if unit == "f" else "C"), anchor="w",
                       font=theme.font(10, "bold"), fill=theme.MUTED)
-        condition = theme.condition_text(cur.get("code")) if cur else "Waiting for data"
+        condition = theme.condition_text(cur.get("code")) if cur else i18n.t("mini.waiting")
         c.create_text(20, 67, text=condition, anchor="w", font=theme.font(10, "bold"),
                       fill=theme.TEXT_SOFT, width=w - 120)
-        c.create_text(20, 89, text=short_place(place) if place.get("name") else "No location",
+        c.create_text(20, 89, text=short_place(place) if place.get("name") else i18n.t("mini.no_location"),
                       anchor="w", font=theme.font(8), fill=theme.MUTED, width=w - 60)
 
         alerts = len(self.app.alerts)
@@ -79,7 +79,8 @@ class MiniWindow(tk.Toplevel):
         draw_icon(c, "bell" if alerts else "shield", w - 92, 36, 13, cc, 1.5)
         draw_icon(c, "close", w - 22, 12, 10, theme.MUTED, 1.4)
         if self.app.status == "paused":
-            c.create_text(w - 50, 62, text="PAUSED", anchor="e", font=theme.font(7, "bold"),
+            c.create_text(w - 50, 62, text=i18n.t("mini.paused"), anchor="e",
+                          font=theme.font(7, "bold"),
                           fill=theme.WARN)
 
     # ------------------------------------------------------------------ events

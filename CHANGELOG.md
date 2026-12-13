@@ -3,6 +3,16 @@
 All notable changes to Weather Alert Monitor are listed here.
 The format follows Keep a Changelog, and the version numbers follow Semantic Versioning.
 
+## 1.2.1 - 2026-12-13
+
+### Changed
+- Up to four places are now checked at the same time, so more watched places do not make the active place wait as long.
+- The watched-place list is always limited to eight, including imported settings and the place picker.
+- The main notification labels, alert labels and mini-window text now use the selected language.
+
+### Fixed
+- A place import with more than eight places could hide the extra places from the cap.
+
 ## 1.2.0 - 2026-12-13
 
 ### Added

@@ -103,7 +103,7 @@ class Settings:
             key = self.place_key(active)
             if key and key not in seen:
                 out.insert(0, active)
-        return out
+        return out[:8]
 
     def set_place(self, place: dict) -> None:
         entry = {

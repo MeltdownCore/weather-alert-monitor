@@ -43,7 +43,8 @@ class AlertCard(tk.Frame):
                  anchor="w").pack(anchor="w", pady=(2, 0))
         Chip(self.top, theme.SEVERITY_LABEL.get(alert.severity, "Alert").upper(),
              color, bg=bg, height=22).pack(side="right", padx=(8, 0))
-        self.more = PillButton(self.top, "Details", command=self.toggle, height=28, variant="ghost",
+        self.more = PillButton(self.top, i18n.t("alerts.details"), command=self.toggle,
+                               height=28, variant="ghost",
                                font=theme.font(8, "bold"))
         self.more.pack(side="right", padx=(8, 0))
 
@@ -66,7 +67,8 @@ class AlertCard(tk.Frame):
             l.pack(anchor="w", pady=(0, 4))
             self.detail_frames.append(l)
         if alert.instruction:
-            l = tk.Label(pad, text="What to do: " + alert.instruction, font=theme.font(9),
+            l = tk.Label(pad, text=i18n.t("alerts.what_to_do") + ": " + alert.instruction,
+                         font=theme.font(9),
                          fg=theme.TEXT_SOFT, bg=self.bg, anchor="w", justify="left", wraplength=760)
             l.pack(anchor="w", pady=(0, 6))
             self.detail_frames.append(l)
@@ -90,7 +92,7 @@ class AlertCard(tk.Frame):
             self.more.set_text("Hide")
         else:
             self.body.pack_forget()
-            self.more.set_text("Details")
+            self.more.set_text(i18n.t("alerts.details"))
 
     def set_wraplength(self, width):
         for frame in self.detail_frames:
@@ -122,11 +124,13 @@ class AlertsPage(tk.Frame):
         controls.grid(row=1, column=0, sticky="ew", pady=(0, 10))
         row = tk.Frame(controls.body, bg=controls.fill)
         row.pack(fill="x")
-        label(row, "Windows notifications", 9, "bold", theme.TEXT, bg=controls.fill).pack(side="left")
+        label(row, i18n.t("alerts.notifications"), 9, "bold", theme.TEXT,
+              bg=controls.fill).pack(side="left")
         self.toggle_notify = Toggle(row, self.app.settings.get("notifications", True),
                                     self._set_notify, bg=controls.fill)
         self.toggle_notify.pack(side="left", padx=(8, 0))
-        label(row, "Alert sounds", 9, "bold", theme.TEXT, bg=controls.fill).pack(side="left", padx=(22, 0))
+        label(row, i18n.t("alerts.sounds"), 9, "bold", theme.TEXT,
+              bg=controls.fill).pack(side="left", padx=(22, 0))
         self.toggle_sound = Toggle(row, self.app.settings.get("sound_enabled", True),
                                    self._set_sound, bg=controls.fill)
         self.toggle_sound.pack(side="left", padx=(8, 0))
@@ -238,9 +242,10 @@ class AlertsPage(tk.Frame):
         cv = tk.Canvas(body, height=90, bg=holder.fill, highlightthickness=0, bd=0)
         cv.pack(fill="x")
         draw_icon(cv, "shield", 44, 44, 44, theme.OK, 2.0)
-        label(body, "All clear", 15, "bold", theme.TEXT, bg=holder.fill).pack(anchor="w", pady=(4, 2))
+        label(body, i18n.t("alerts.all_clear"), 15, "bold", theme.TEXT,
+              bg=holder.fill).pack(anchor="w", pady=(4, 2))
         place = self.app.settings.place.get("name", "your area")
-        label(body, f"No severe weather alerts for {place} right now.", 9, fg=theme.MUTED,
+        label(body, i18n.t("alerts.all_clear_note", place=place), 9, fg=theme.MUTED,
               bg=holder.fill).pack(anchor="w")
         label(body, "The monitor checks official warning services and the forecast every "
                     f"{self.app.settings.get('refresh_minutes', 5)} minutes.", 9, fg=theme.MUTED_DIM,

@@ -11,6 +11,8 @@ No account. No API key. No payment. No tracking.
 
 ## What is new in 1.2
 
+**1.2.1:** places load in parallel, the 8-place limit is enforced, and more labels follow the selected language.
+
 - **Tray icon** with quick actions, and a **mini window** that stays on top.
 - **Alert types you control.** Switch notifications on or off for 17 alert types.
 - **Keyboard shortcuts**, a **manual tone picker**, and **quiet hours**.
