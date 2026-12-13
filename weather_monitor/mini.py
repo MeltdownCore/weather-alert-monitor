@@ -103,9 +103,14 @@ class MiniWindow(tk.Toplevel):
         self._drag = None
 
     def close(self) -> None:
+        """The user closed the card: remember that it must stay closed."""
         self.app.settings.set("mini", {"on": False, "x": self.winfo_x(),
                                        "y": self.winfo_y()})
         self.app.settings.save()
+        self.hide()
+
+    def hide(self) -> None:
+        """Remove the card for this session without changing the saved choice."""
         self.app.mini = None
         try:
             self.destroy()

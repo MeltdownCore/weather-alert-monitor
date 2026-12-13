@@ -1,7 +1,6 @@
 """Settings: location, units, refresh, notifications and alert sounds."""
 from __future__ import annotations
 
-import copy
 import json
 import os
 import shutil
@@ -16,7 +15,7 @@ from tkinter import colorchooser, filedialog, messagebox
 
 from .. import api, autostart, config, i18n, sounds, theme, toasts, updater
 from ..store import _merge, clear_history
-from ..utils import human_time_ago, mix
+from ..utils import mix
 from . import paint
 from .icons import draw_icon
 from .widgets import (Chip, PillButton, RoundCard, ScrollFrame, Segmented, StyledEntry,
@@ -1047,6 +1046,7 @@ class SettingsPage(tk.Frame):
             return
         app = self.app
         app._closing = True
+        autostart.set_enabled(False)
         try:
             app.settings.path.unlink(missing_ok=True)
         except OSError:
@@ -1066,10 +1066,15 @@ class SettingsPage(tk.Frame):
             pass
         app.sound_player_stop()
         cmd = [sys.executable] if getattr(sys, "frozen", False) else [sys.executable, *sys.argv]
-        try:
-            subprocess.Popen(cmd)
-        except OSError:
-            pass
+
+        def relaunch():
+            try:
+                subprocess.Popen(cmd)
+            except OSError:
+                pass
+
+        # Wait for this process to exit and release the single-instance mutex.
+        threading.Timer(1.5, relaunch).start()
         app.destroy()
 
     def _open_folder(self):

@@ -13,13 +13,13 @@ from . import api, commands, config, i18n, theme, toasts, tray, updater
 from .alerts import build_alerts, filter_for_notifications, in_quiet_hours
 from .mini import MiniWindow
 from .sounds import player as sound_player, probe_duration, resolve_sound
-from .store import JsonCache, Settings, append_history, load_history
+from .store import JsonCache, Settings, append_history
 from .ui import paint
 from .ui.anim import Anim
 from .ui.icons import draw_icon
 from .ui.overlay import AlertToast
 from .ui.scene import Spinner
-from .ui.widgets import Chip, IconButton, text_width
+from .ui.widgets import Chip, IconButton
 from .utils import clamp, fmt_temp, human_time_ago, mix, short_place
 
 NAV = (
@@ -379,6 +379,7 @@ class WeatherApp(tk.Tk):
         self.settings.save()
         self.weather = None
         self.alerts = []
+        self.place_data = {}
         self.status = "idle"
         self.last_update = 0
         self.next_refresh_at = time.time() + 0.5
@@ -797,6 +798,12 @@ class WeatherApp(tk.Tk):
         rule = self.settings.get("briefing", {}) or {}
         if not rule.get("enabled"):
             return
+        if not self.settings.get("notifications", True):
+            return
+        if float(self.settings.get("snooze_until", 0) or 0) > time.time():
+            return
+        if in_quiet_hours(self.settings):
+            return
         offset = (self.weather or {}).get("utc_offset", 0) or 0
         local = datetime.now(timezone.utc) + timedelta(seconds=offset)
         day = local.strftime("%Y-%m-%d")
@@ -1089,7 +1096,7 @@ class WeatherApp(tk.Tk):
             pass
         if self.mini is not None:
             try:
-                self.mini.close()
+                self.mini.hide()
             except Exception:
                 pass
         if self.tray is not None:

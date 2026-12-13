@@ -133,8 +133,9 @@ the app tells you if it cannot. If a sound does not start, try a standard
 
 ## Languages and accessibility
 
-The interface is available in English, Spanish, German and French. Weather feed
-text stays in the language of the provider.
+The interface is available in English, Spanish, German and French. Some
+secondary labels and weather feed text stay in English or in the provider's
+language.
 
 Settings → Data and privacy has text sizes of 100%, 125% and 150%. The High
 contrast theme is in the theme list.

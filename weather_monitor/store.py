@@ -117,7 +117,7 @@ class Settings:
         }
         key = self.place_key(entry)
         others = [p for p in self.places if self.place_key(p) != key]
-        self.set("places", [entry] + others)
+        self.set("places", ([entry] + others)[:8])
         self.set("place", entry)
 
     def select_place(self, key: str) -> bool:

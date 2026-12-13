@@ -5,12 +5,11 @@ import time
 import tkinter as tk
 
 from .. import i18n, theme, toasts
-from ..alerts import SOUND_FOR_CATEGORY
 from ..store import load_history
 from ..utils import human_time_ago, mix, truncate
 from . import paint
 from .icons import draw_icon
-from .widgets import (Chip, IconButton, PillButton, RoundCard, ScrollFrame, Segmented,
+from .widgets import (Chip, PillButton, RoundCard, ScrollFrame, Segmented,
                       Toggle, label)
 
 
