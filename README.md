@@ -255,7 +255,18 @@ repository has no OSI-approved license file yet.
 
 ## License
 
-Free to use, copy and share. Weather data belongs to the providers listed above
-and keeps their terms.
+Weather Alert Monitor is licensed under the
+[Creative Commons Attribution-NonCommercial-NoDerivatives 4.0 International License](LICENCE.txt).
+
+- **Personal use is free.** Use it yourself, at home or at work.
+- **No commercial use.** You may not sell the app or make money from it.
+- **No changed versions.** You may not share a modified copy.
+- **Credit the author.** Keep the name MeltdownCore with any copy you share.
+
+This is not an open-source license. The source code is public so people can
+check it and build it for their own use, not to publish changed versions.
+
+Weather data belongs to the providers listed above and keeps their terms.
+Python, Pillow and other bundled libraries keep their own licenses.
 
 Source code: [github.com/MeltdownCore/weather-alert-monitor](https://github.com/MeltdownCore/weather-alert-monitor)
