@@ -38,6 +38,10 @@ class RoundCard(tk.Canvas):
             self.bind("<Enter>", self._on_enter)
             self.bind("<Leave>", self._on_leave)
 
+    def refresh_height(self):
+        """Re-measure after adding or removing widgets later."""
+        self._auto_height()
+
     def _auto_height(self, _=None):
         if not self.autosize:
             return

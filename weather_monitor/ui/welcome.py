@@ -154,7 +154,7 @@ class WelcomeView(tk.Frame):
         label(page, "Welcome", 20, "bold", theme.TEXT, bg=theme.CARD).pack(anchor="w", pady=(10, 6))
         label(page, "This monitor checks the weather for your location and tells you about "
                     "dangerous conditions, even when the window is closed.",
-              9, fg=theme.MUTED, bg=theme.CARD, wraplength=420, justify="left").pack(anchor="w")
+              9, fg=theme.MUTED, bg=theme.CARD, wraplength=330, justify="left").pack(anchor="w")
         card = RoundCard(page, radius=16, pad=18)
         card.pack(fill="x", pady=22)
         rows = [
@@ -175,14 +175,14 @@ class WelcomeView(tk.Frame):
             label(t, text, 8, fg=theme.MUTED, bg=card.fill).pack(anchor="w")
         label(page, "Everything runs offline-friendly: your last weather data is saved "
                     "and shown again if the connection drops.",
-              8, fg=theme.MUTED_DIM, bg=theme.CARD, wraplength=420, justify="left").pack(anchor="w")
+              8, fg=theme.MUTED_DIM, bg=theme.CARD, wraplength=330, justify="left").pack(anchor="w")
         return page
 
     def _step_location(self):
         page = tk.Frame(self.body, bg=theme.CARD)
         label(page, "Where are you?", 18, "bold", theme.TEXT, bg=theme.CARD).pack(anchor="w", pady=(6, 4))
         label(page, "Search for a town or city, or let the app find you from your internet address.",
-              9, fg=theme.MUTED, bg=theme.CARD, wraplength=420, justify="left").pack(anchor="w")
+              9, fg=theme.MUTED, bg=theme.CARD, wraplength=330, justify="left").pack(anchor="w")
         row = tk.Frame(page, bg=theme.CARD)
         row.pack(fill="x", pady=(16, 8))
         self.search_var = tk.StringVar()
@@ -215,7 +215,7 @@ class WelcomeView(tk.Frame):
                                                               config.REFRESH_CHOICES], "5")
         note = label(page, "A refresh every 5 minutes is recommended. Faster refresh uses a little "
                            "more data; 1 minute is the fastest.",
-                     8, fg=theme.MUTED_DIM, bg=theme.CARD, wraplength=420, justify="left")
+                     8, fg=theme.MUTED_DIM, bg=theme.CARD, wraplength=330, justify="left")
         note.pack(anchor="w")
         return page
 
@@ -232,7 +232,7 @@ class WelcomeView(tk.Frame):
         label(page, "Alert sounds", 18, "bold", theme.TEXT, bg=theme.CARD).pack(anchor="w", pady=(6, 4))
         label(page, "Choose your .mp3 files for the four most urgent warnings. "
                     "If you skip this, the app uses the emergency tone of your country.",
-              9, fg=theme.MUTED, bg=theme.CARD, wraplength=420, justify="left").pack(anchor="w")
+              9, fg=theme.MUTED, bg=theme.CARD, wraplength=330, justify="left").pack(anchor="w")
         card = RoundCard(page, radius=16, pad=16)
         card.pack(fill="x", pady=14)
         self.sound_labels = {}
@@ -262,7 +262,7 @@ class WelcomeView(tk.Frame):
         label(page, "Never miss a warning", 18, "bold", theme.TEXT, bg=theme.CARD).pack(anchor="w",
                                                                                        pady=(6, 4))
         label(page, "Windows shows a notification for each new alert. The app also flashes its "
-                    "taskbar button.", 9, fg=theme.MUTED, bg=theme.CARD, wraplength=420,
+                    "taskbar button.", 9, fg=theme.MUTED, bg=theme.CARD, wraplength=330,
               justify="left").pack(anchor="w")
         card = RoundCard(page, radius=16, pad=18)
         card.pack(fill="x", pady=18)
@@ -288,7 +288,7 @@ class WelcomeView(tk.Frame):
                    variant="soft", icon="bell", font=theme.font(9, "bold")).pack(anchor="w")
         label(page, "Free data from Open-Meteo, RainViewer, NASA GIBS, NWS and GDACS. "
                     "No account is needed and no data is sent anywhere else.",
-              8, fg=theme.MUTED_DIM, bg=theme.CARD, wraplength=420, justify="left").pack(anchor="w")
+              8, fg=theme.MUTED_DIM, bg=theme.CARD, wraplength=330, justify="left").pack(anchor="w")
         return page
 
     # ------------------------------------------------------------------ actions

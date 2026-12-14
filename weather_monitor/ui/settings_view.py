@@ -374,6 +374,10 @@ class SettingsPage(tk.Frame):
         self.grid_columnconfigure(0, weight=1)
         self.grid_rowconfigure(0, weight=1)
         self.results = []
+        self._update_result = None
+        self._update_asset = None
+        self._release_url = ""
+        self._installing = False
 
         head = tk.Frame(self, bg=theme.BG)
         head.grid(row=0, column=0, sticky="nsew")
@@ -631,8 +635,13 @@ class SettingsPage(tk.Frame):
                                     bool((self.app.settings.get("updates", {}) or {}).get("check", True)),
                                     self._set_update_check, bg=win.fill)
         self.update_toggle.pack(side="left", padx=(8, 0))
-        PillButton(up_row, i18n.t("update.check"), command=self._check_updates, height=30,
-                   variant="soft", font=theme.font(8, "bold")).pack(side="right")
+        self.update_check_btn = PillButton(up_row, i18n.t("update.check"),
+                                           command=self._check_updates, height=30,
+                                           variant="soft", font=theme.font(8, "bold"))
+        self.update_check_btn.pack(side="right")
+        self.install_btn = PillButton(up_row, i18n.t("update.install"),
+                                      command=self._install_update, height=30,
+                                      variant="primary", font=theme.font(8, "bold"))
         self.update_note = label(win.content, "", 8, fg=theme.MUTED, bg=win.fill)
         self.update_note.pack(anchor="w", pady=(4, 0))
         self.update_link = tk.Label(win.content, text=i18n.t("update.open"),
@@ -985,26 +994,145 @@ class SettingsPage(tk.Frame):
         self.app.settings.save()
 
     def _check_updates(self):
+        if self._installing:
+            return
         self.update_note.config(text="Checking...", fg=theme.MUTED)
-        self.update_link.pack_forget()
+        self._set_link(False)
+        self.install_btn.pack_forget()
         threading.Thread(target=self._update_worker, daemon=True).start()
+
+    def _set_link(self, visible):
+        """Keep the release link directly under the update note."""
+        if visible:
+            self.update_link.pack(anchor="w", pady=(2, 0), after=self.update_note)
+        else:
+            self.update_link.pack_forget()
+        self.after_idle(self._resize_card)
+
+    def _resize_card(self):
+        try:
+            self.update_idletasks()
+            self.win_section.refresh_height()
+        except tk.TclError:
+            pass
 
     def _update_worker(self):
         result = updater.check()
         self.after(0, lambda: self._show_update(result))
 
     def _show_update(self, result):
+        self._update_result = result
+        self._update_asset = None
+        self.install_btn.pack_forget()
+        self._set_link(False)
         if not result.get("ok"):
             self.update_note.config(text=i18n.t("update.failed"), fg=theme.WARN)
             return
         if result.get("newer"):
-            self.update_note.config(text=i18n.t("update.found", version=result.get("version")),
+            version = result.get("version")
+            self.update_note.config(text=i18n.t("update.found", version=version),
                                     fg=theme.ACCENT)
             self._release_url = result.get("url") or config.GITHUB_URL
-            self.update_link.pack(anchor="w", pady=(2, 0))
+            self._set_link(True)
+            asset = updater.pick_installer(result.get("release") or {})
+            if asset is not None:
+                self._update_asset = asset
+                self.install_btn.set_text(i18n.t("update.install"))
+                self.install_btn.pack(side="right", padx=(0, 8))
         else:
             self.update_note.config(text=i18n.t("update.none", version=config.VERSION),
                                     fg=theme.OK)
+
+    def _install_update(self):
+        if self._installing:
+            return
+        result = self._update_result or {}
+        asset = self._update_asset
+        if not result.get("newer") or not asset:
+            return
+        if not config.is_frozen():
+            self.update_note.config(text=i18n.t("update.only_exe"), fg=theme.WARN)
+            self._set_link(True)
+            return
+        target = updater.exe_path()
+        if target is None or not updater.can_replace(target):
+            self.update_note.config(text=i18n.t("update.not_writable"), fg=theme.WARN)
+            self._set_link(True)
+            return
+        self._installing = True
+        self.install_btn.set_text(i18n.t("update.downloading_short"))
+        self._set_link(False)
+        self._install_progress(0)
+        threading.Thread(target=self._install_worker, args=(asset, result),
+                         daemon=True).start()
+
+    def _install_worker(self, asset, result):
+        version = str(result.get("version") or "")
+        dest = updater.UPDATE_DIR / f"WeatherAlertMonitor-{version or 'new'}.exe"
+        last = [0.0]
+
+        def progress(done, total):
+            now = time.time()
+            if now - last[0] < 0.2:
+                return
+            last[0] = now
+            percent = int(done * 100 / total) if total else 0
+            self._ui(lambda: self._install_progress(percent))
+
+        try:
+            path = updater.download_asset(asset, dest, progress)
+            ok, detail = updater.verify_exe(path, version, int(asset.get("size") or 0))
+            if not ok:
+                raise updater.UpdateError(detail)
+        except Exception as exc:
+            message = str(exc) or "download failed"
+            self._ui(lambda: self._install_failed(message))
+            return
+        self._ui(lambda: self._install_ready(path, result))
+
+    def _ui(self, callback):
+        try:
+            self.after(0, callback)
+        except (tk.TclError, RuntimeError):
+            pass
+
+    def _install_progress(self, percent):
+        version = (self._update_result or {}).get("version", "")
+        try:
+            self.update_note.config(
+                text=i18n.t("update.downloading", version=version, percent=percent),
+                fg=theme.ACCENT)
+        except tk.TclError:
+            pass
+
+    def _install_ready(self, path, result):
+        version = str(result.get("version") or "")
+        target = updater.exe_path()
+        if target is None:
+            self._install_failed("not running from the exe")
+            return
+        try:
+            updater.start_apply(path, target)
+        except (OSError, updater.UpdateError) as exc:
+            self._install_failed(str(exc))
+            return
+        updates = dict(self.app.settings.get("updates", {}) or {})
+        updates["pending"] = version
+        self.app.settings.set("updates", updates)
+        self.app.settings.save()
+        self.update_note.config(text=i18n.t("update.restarting", version=version), fg=theme.OK)
+        self.install_btn.pack_forget()
+        self.app.after(600, self.app.on_close)
+
+    def _install_failed(self, reason):
+        self._installing = False
+        updater.log_event(f"install failed: {reason}")
+        try:
+            self.install_btn.set_text(i18n.t("update.install"))
+        except tk.TclError:
+            pass
+        self.update_note.config(text=i18n.t("update.install_failed"), fg=theme.WARN)
+        self._set_link(True)
 
     def _open_release(self, _event=None):
         try:

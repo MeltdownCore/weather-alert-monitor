@@ -3,6 +3,19 @@
 All notable changes to Weather Alert Monitor are listed here.
 The format follows Keep a Changelog, and the version numbers follow Semantic Versioning.
 
+## 1.2.4 - 2026-12-14
+
+### Added
+- **Download and install.** Settings > Windows and app > Updates has a new button. It downloads the new exe, checks the Windows file version and size, closes the app, replaces the old file and starts the new version. Places, settings, sounds and history stay.
+- A notification says when the new version is running.
+
+### Changed
+- A fresh download starts with the setup wizard. An update keeps the settings, so the setup does not run again.
+- The update note now describes the download and install.
+
+### Notes
+- The exe is still unsigned. A code-signing certificate is needed, or a SignPath Foundation application for an open-source project.
+
 ## 1.2.3 - 2026-12-13
 
 ### Fixed

@@ -220,6 +220,11 @@ class WeatherApp(tk.Tk):
         self._closing = False
         self._last_briefing = ""
         self._update_busy = False
+        try:
+            updater.cleanup_update_dir()
+            updater.cleanup_old_copy()
+        except Exception:
+            pass
 
         self.cache = JsonCache(config.WEATHER_CACHE)
         cached = self.cache.read()
@@ -246,6 +251,8 @@ class WeatherApp(tk.Tk):
         self.after(1500, self._poll_commands)
         self.after(2500, self._maybe_start_mini)
         self.after(9000, self._auto_update_check)
+        if self._pending_update_version():
+            self.after(6500, self._announce_update)
 
         if self.settings.get("setup_complete") or demo:
             self.build_shell()
@@ -843,6 +850,25 @@ class WeatherApp(tk.Tk):
                               "https://open-meteo.com")
         except Exception:
             pass
+
+    def _pending_update_version(self) -> str:
+        return str((self.settings.get("updates", {}) or {}).get("pending", "") or "")
+
+    def _announce_update(self):
+        pending = self._pending_update_version()
+        if not pending:
+            return
+        updates = dict(self.settings.get("updates", {}) or {})
+        updates["pending"] = ""
+        self.settings.set("updates", updates)
+        self.settings.save()
+        if pending == config.VERSION:
+            try:
+                toasts.show_toast(i18n.t("update.done_title"),
+                                  i18n.t("update.done_body", version=config.VERSION),
+                                  link=config.GITHUB_URL)
+            except Exception:
+                pass
 
     def _auto_update_check(self):
         updates = self.settings.get("updates", {}) or {}

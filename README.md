@@ -13,6 +13,8 @@ No account. No API key. No payment. No tracking.
 
 ## What is new in 1.2
 
+**1.2.4:** the update section can download and install a new version, then start it again with your settings.
+
 **1.2.3:** the forecast week starts today, not yesterday.
 
 **1.2.2:** the app icon now appears on the app windows and the taskbar, and the exe is 13 MB instead of 18.7 MB.
@@ -166,11 +168,12 @@ contrast theme is in the theme list.
 ## Install
 
 Download `WeatherAlertMonitor.exe` from the latest release and run it. The file
-includes Python and all libraries; there is no installer.
+includes Python and all libraries; there is no installer. On the first start,
+the setup wizard asks for your place, units, sounds and notifications.
 
 Windows 10 or Windows 11 (64-bit) is required. The app is unsigned, so Windows
 SmartScreen may show a warning. Choose **More info → Run anyway** if you trust
-the download.
+the download. See [Code signing](#code-signing).
 
 ## Run from source
 
@@ -196,6 +199,7 @@ python -m PyInstaller --noconfirm --clean WeatherAlertMonitor.spec
 ```
 
 The result is `dist/WeatherAlertMonitor.exe` (single file, no console window).
+To sign it with a certificate, see [Code signing](#code-signing).
 
 ## Where settings are stored
 
@@ -223,7 +227,31 @@ another PC, or reset the app.
 - If the connection drops, the app retries every minute and keeps the last
   report on screen.
 - The app checks GitHub for a new release about once a day. You can turn this off
-  in Settings.
+  in Settings. When a newer release exists, Settings shows **Download and
+  install**. The app downloads the exe, checks its version, closes, replaces the
+  old file and starts the new version. Your settings stay.
+
+## Code signing
+
+The exe is not signed. A code-signing certificate proves who made the file, and
+Windows SmartScreen uses it to reduce warnings. A certificate is not part of this
+repository.
+
+To sign a build on a PC that has a certificate:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File tools/sign_exe.ps1 `
+  -Exe dist\WeatherAlertMonitor.exe -PfxPath C:\path\certificate.pfx
+```
+
+The script asks for the certificate password, adds a timestamp and checks the
+signature. You can also pass `-Thumbprint` for a certificate in the Windows
+certificate store.
+
+For a free option, open-source projects can apply to
+[SignPath Foundation](https://signpath.org/apply). SignPath requires an
+OSI-approved license and reviews each application and each release. This
+repository has no OSI-approved license file yet.
 
 ## License
 

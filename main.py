@@ -107,7 +107,14 @@ def main() -> int:
     parser.add_argument("--shot", default="", help="folder for selftest screenshots")
     parser.add_argument("--settings", default="", help="use a different settings file")
     parser.add_argument("--page", default="", help="open a specific page on start")
+    parser.add_argument("--apply-update", default="", help=argparse.SUPPRESS)
+    parser.add_argument("--apply-no-start", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args()
+
+    if args.apply_update:
+        from weather_monitor import updater
+        return updater.apply_helper(Path(args.apply_update),
+                                    start=not args.apply_no_start)
 
     toasts.dpi_aware()
     if args.selftest:
