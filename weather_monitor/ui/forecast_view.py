@@ -51,6 +51,8 @@ class WeekRow(tk.Canvas):
         draw_weather_icon(self, theme.condition_kind(d["code"]), 88, h / 2, 22)
         self.create_text(118, h / 2, text=d["condition"], anchor="w", font=theme.font(9),
                          fill=theme.TEXT_SOFT)
+        self.create_text(w - 190, h / 2, text=d.get("spread") or "—", anchor="e",
+                         font=theme.font(8), fill=d.get("conf_color") or theme.MUTED_DIM)
         # temperature range bar
         x0, x1 = w - 400, w - 270
         lo, hi = self.range
@@ -107,6 +109,8 @@ class ForecastPage(tk.Frame):
         top.pack(fill="x")
         label(top, i18n.t("forecast.hours").upper(), 8, "bold", theme.MUTED,
               bg=self.chart_card.fill).pack(side="left")
+        self.confidence = Chip(top, "", theme.MUTED, bg=self.chart_card.fill, height=22)
+        self.confidence.pack(side="left", padx=(10, 0))
         self.summary = label(top, "", 8, fg=theme.TEXT_SOFT, bg=self.chart_card.fill)
         self.summary.pack(side="right")
         self.chart = Sparkline(self.chart_card.body, height=150, bg=self.chart_card.fill)
@@ -134,7 +138,11 @@ class ForecastPage(tk.Frame):
         ltop.pack(fill="x")
         label(ltop, i18n.t("forecast.week").upper(), 8, "bold", theme.MUTED,
               bg=list_card.fill).pack(side="left")
-        label(ltop, "rain %   max wind", 8, fg=theme.MUTED_DIM, bg=list_card.fill).pack(side="right")
+        label(ltop, "spread °C/mm   rain %   max wind", 8, fg=theme.MUTED_DIM,
+              bg=list_card.fill).pack(side="right")
+        self.climate_note = label(list_card.body, "", 8, fg=theme.TEXT_SOFT, bg=list_card.fill,
+                                  justify="left", anchor="w")
+        self.climate_note.pack(fill="x", pady=(2, 0))
         self.scroll = ScrollFrame(list_card.body, bg=list_card.fill)
         self.scroll.pack(fill="both", expand=True, pady=(6, 0))
         self.rows = []
@@ -145,6 +153,7 @@ class ForecastPage(tk.Frame):
         self.fill_color = list_card.fill
 
     def on_show(self):
+        self.app.load_climate()
         self.refresh_data()
 
     def on_hide(self):
@@ -192,6 +201,8 @@ class ForecastPage(tk.Frame):
         self.s_wind.sub.config(text=f"gusts {fmt_speed(gust, wind_unit)}")
         self.s_sun.value.config(text=f"{sunrise} – {sunset}")
         self.s_sun.sub.config(text="local time")
+        self._show_confidence(daily)
+        self._show_climate(daily)
 
         week_lo = min((t for t in (daily.get("tmin") or []) if t is not None), default=0)
         week_hi = max((t for t in (daily.get("tmax") or []) if t is not None), default=1)
@@ -199,6 +210,7 @@ class ForecastPage(tk.Frame):
             if i >= len(daily.get("time", [])):
                 row.set(None, (week_lo, week_hi))
                 continue
+            conf = self._conf_day(daily["time"][i]) or {}
             row.set({
                 "day": day_name(daily["time"][i], today=(i == 0)),
                 "today": i == 0,
@@ -210,4 +222,54 @@ class ForecastPage(tk.Frame):
                 "max_show": fmt_temp((daily.get("tmax") or [0])[i], unit),
                 "prob": (daily.get("prob_max") or [0])[i] or 0,
                 "wind": f"{fmt_speed((daily.get('wind_max') or [0])[i], wind_unit)} {speed_unit_label(wind_unit)}",
+                "spread": (f"±{conf.get('temp', 0):.1f}°/{conf.get('rain', 0):.0f}mm"
+                           if conf else "—"),
+                "conf_color": (theme.OK if conf.get("level") == "high"
+                               else theme.WARN if conf.get("level") == "medium"
+                               else theme.EXTREME if conf else theme.MUTED_DIM),
             }, (week_lo, week_hi))
+
+    def _conf_day(self, date):
+        data = self.app.confidence or {}
+        return (data.get("by_date") or {}).get(str(date)[:10])
+
+    def _show_confidence(self, daily):
+        data = self.app.confidence
+        if not data:
+            self.confidence.set(i18n.t("forecast.confidence", level="—"), theme.MUTED)
+            return
+        level = data.get("level") or "medium"
+        color = theme.OK if level == "high" else theme.WARN if level == "medium" else theme.EXTREME
+        self.confidence.set(
+            i18n.t("forecast.confidence", level=i18n.t(f"confidence.{level}")), color)
+
+    def _show_climate(self, daily):
+        normal = self.app.climate
+        if not normal:
+            self.climate_note.config(text=i18n.t("forecast.climate_wait"))
+            self.app.load_climate()
+            return
+        highs = [v for v in (daily.get("tmax") or [])[:7] if isinstance(v, (int, float))]
+        rain = sum(v for v in (daily.get("precip_sum") or [])[:7]
+                   if isinstance(v, (int, float)))
+        if not highs:
+            self.climate_note.config(text="")
+            return
+        diff = sum(highs) / len(highs) - float(normal.get("temp") or 0)
+        unit = self.app.settings.temp_unit()
+        delta = abs(diff) * (9 / 5 if unit == "f" else 1)
+        years = f"{normal.get('first_year')}–{normal.get('last_year')}"
+        if abs(diff) < 1.0:
+            temp_line = i18n.t("forecast.climate_close", years=years)
+        elif diff > 0:
+            temp_line = i18n.t("forecast.climate_warmer", delta=f"{delta:.1f}", years=years)
+        else:
+            temp_line = i18n.t("forecast.climate_cooler", delta=f"{delta:.1f}", years=years)
+        usual = float(normal.get("rain") or 0)
+        if abs(rain - usual) <= max(3.0, usual * 0.35):
+            rain_line = i18n.t("forecast.rain_usual", rain=f"{rain:.0f}", usual=f"{usual:.0f}")
+        else:
+            rain_line = i18n.t(
+                "forecast.rain_wetter" if rain > usual else "forecast.rain_drier",
+                rain=f"{rain:.0f}", usual=f"{usual:.0f}")
+        self.climate_note.config(text=f"{temp_line} · {rain_line}")

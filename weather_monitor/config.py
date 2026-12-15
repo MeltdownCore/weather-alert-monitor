@@ -7,8 +7,8 @@ from pathlib import Path
 
 APP_NAME = "Weather Alert Monitor"
 APP_SLUG = "WeatherAlertMonitor"
-VERSION = "1.2.4"
-BUILD_DATE = "2026-12-14"
+VERSION = "1.2.5"
+BUILD_DATE = "2026-12-15"
 
 # Public GitHub repository. The updater reads the latest release from here.
 GITHUB_OWNER = "MeltdownCore"
@@ -47,6 +47,8 @@ LOG_DIR = DATA_DIR / "logs"
 SETTINGS_FILE = DATA_DIR / "settings.json"
 WEATHER_CACHE = CACHE_DIR / "weather.json"
 ALERT_LOG = DATA_DIR / "alert_history.json"
+DIARY_FILE = DATA_DIR / "weather_diary.json"
+NOTIFY_LOG = DATA_DIR / "notification_log.json"
 COMMAND_FILE = DATA_DIR / "command.json"
 
 for _d in (CACHE_DIR, TILE_DIR, SOUND_DIR, LOG_DIR):
@@ -125,8 +127,17 @@ DEFAULT_SETTINGS = {
     "notify_derived": True,
     "notify_min_severity": "minor",
     "notify_types": {key: True for key in NOTIFY_CATEGORIES},
+    # Per-type pause until a date, for example pollen until the end of the season.
+    "mutes": {},
     "quiet_hours": {"enabled": False, "start": "22:00", "end": "07:00",
                     "allow_extreme": True},
+    # A temporary place. When the date passes, the app goes back to the old place.
+    "travel": {"place_key": "", "name": "", "until": "", "previous": ""},
+    "voice": {"enabled": False, "extreme_only": False, "rate": 0},
+    # Optional limits set by the user. Zero means off. Wind in km/h, rain in
+    # mm/h, temperature in Celsius and pressure in hPa per 3 hours.
+    "custom_rules": {"enabled": False, "wind": 60.0, "rain": 8.0,
+                     "heat": 35.0, "cold": -10.0, "pressure_drop": 8.0},
     "briefing": {"enabled": False, "time": "07:30", "last": ""},
     "snooze_until": 0,
     "sound_enabled": True,

@@ -3,6 +3,39 @@
 All notable changes to Weather Alert Monitor are listed here.
 The format follows Keep a Changelog, and the version numbers follow Semantic Versioning.
 
+## 1.2.5 - 2026-12-15
+
+### Added
+- **Your own alert rules.** Set your own wind gust, rain, heat and cold limits, and a pressure-drop rule. Your rule replaces the general forecast alert for the same type. A more severe official warning is never hidden.
+- **Radar warning areas.** The radar shows US NWS warning polygons and GDACS disaster circles. Select one to open the alerts page.
+- **Forecast confidence.** A confidence label and a per-day temperature and rain spread show how much the forecast models disagree.
+- **Past-years comparison.** The forecast page compares this week with the 2016–2025 average for the place.
+- **Air and pollen forecast.** The health page has a 24-hour air quality chart and a 3-day pollen outlook.
+- **Best outdoor window.** The dashboard finds a dry daylight window in the next 12 hours. It also shows the 08:00 rain chance for two places.
+- **Notification reasons.** A saved list says why each alert did or did not send a popup: sent, muted, quiet hours, snoozed, or notifications off.
+- **Voice alerts.** Read new alerts aloud with a Windows voice. Choose the voice and speed, test it, and read the daily briefing.
+- **Weather diary.** Save one row per day with the high, low, rain, wind and alert count. See all-time records and export a CSV file.
+- **Seasonal mute.** Pause one alert type for 7, 30 or 90 days, or until a date you choose.
+- **Travel mode.** Switch to another saved place for 3, 7 or 14 days. The app returns to your home place when the trip ends.
+
+### Changed
+- The dashboard best-window line uses daylight hours only.
+- The forecast page shows a confidence label and a per-day spread.
+- The health page has a forecast chart for air quality and a pollen outlook.
+- The alerts page has a notification log and a weather diary. The diary stores forecast values, not measured station observations.
+- Voice alerts use the default Windows voice unless you choose another installed voice.
+- The version is now 1.2.5.
+
+### Fixed
+- A lower custom rule can no longer hide a more severe built-in warning.
+- Seasonal mute and travel mode now end on the correct date.
+- The best outdoor window no longer picks a time in the middle of the night.
+- Travel settings refresh when the active place or trip changes.
+- The climate comparison is cached after a failed request, so it does not retry on every refresh.
+
+### Notes
+- The exe is still unsigned. A code-signing certificate is needed, or a SignPath Foundation application for an open-source project.
+
 ## 1.2.4 - 2026-12-14
 
 ### Added

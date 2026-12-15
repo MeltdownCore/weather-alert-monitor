@@ -33,7 +33,7 @@ _current_fields = ",".join((
 _hourly_fields = ",".join((
     "temperature_2m", "apparent_temperature", "precipitation", "precipitation_probability",
     "weather_code", "wind_speed_10m", "wind_gusts_10m", "snowfall", "visibility",
-    "freezing_level_height", "cape", "uv_index",
+    "freezing_level_height", "cape", "uv_index", "pressure_msl",
 ))
 _daily_fields = ",".join((
     "weather_code", "temperature_2m_max", "temperature_2m_min", "apparent_temperature_max",
@@ -227,6 +227,13 @@ def _normalise_weather(data: dict) -> dict:
     def dcut(key):
         return _series(daily, key)[day_start:]
 
+    pressure_all = _series(hourly, "pressure_msl")
+    pressure_drop = None
+    if start >= 3 and start < len(pressure_all):
+        now_p, past_p = pressure_all[start], pressure_all[start - 3]
+        if isinstance(now_p, (int, float)) and isinstance(past_p, (int, float)):
+            pressure_drop = round(float(now_p) - float(past_p), 1)
+
     norm = {
         "fetched_at": time.time(),
         "timezone": data.get("timezone", "UTC"),
@@ -246,6 +253,7 @@ def _normalise_weather(data: dict) -> dict:
             "code": current.get("weather_code"),
             "cloud": current.get("cloud_cover"),
             "pressure": current.get("pressure_msl") or current.get("surface_pressure"),
+            "pressure_drop_3h": pressure_drop,
             "wind": current.get("wind_speed_10m"),
             "wind_dir": current.get("wind_direction_10m"),
             "gust": current.get("wind_gusts_10m"),
@@ -266,6 +274,7 @@ def _normalise_weather(data: dict) -> dict:
             "visibility": hcut("visibility"),
             "cape": hcut("cape"),
             "uv": hcut("uv_index"),
+            "pressure": hcut("pressure_msl"),
         },
         "minutely": {
             "time": _series(data.get("minutely_15") or {}, "time"),
@@ -350,6 +359,7 @@ def fetch_nws_alerts(lat: float, lon: float) -> list[dict]:
             "area": props.get("areaDesc") or "",
             "sender": props.get("senderName") or "National Weather Service",
             "source": "NWS",
+            "geometry": feature.get("geometry") or {},
             "url": props.get("uri") or "https://www.weather.gov",
         })
     return out
@@ -472,13 +482,16 @@ _AIR_FIELDS = (
 )
 POLLEN_FIELDS = ("grass_pollen", "birch_pollen", "alder_pollen", "olive_pollen",
                  "ragweed_pollen", "mugwort_pollen")
+_AIR_HOURLY = ("european_aqi,us_aqi,pm2_5,grass_pollen,birch_pollen,alder_pollen,"
+               "olive_pollen,ragweed_pollen,mugwort_pollen")
 
 
 def fetch_air(lat: float, lon: float) -> dict | None:
     """Air quality and pollen. Free, no key. Pollen is only in Europe."""
     url = "https://air-quality-api.open-meteo.com/v1/air-quality?" + urllib.parse.urlencode({
         "latitude": f"{lat:.3f}", "longitude": f"{lon:.3f}",
-        "current": _AIR_FIELDS, "timezone": "auto",
+        "current": _AIR_FIELDS, "hourly": _AIR_HOURLY,
+        "forecast_days": 3, "timezone": "auto",
     })
     try:
         data = get_json(url, timeout=12, retries=1)
@@ -487,8 +500,134 @@ def fetch_air(lat: float, lon: float) -> dict | None:
     current = data.get("current") or {}
     if not current:
         return None
+    hourly = data.get("hourly") or {}
+    keys = [k for k in _AIR_HOURLY.split(",") if k]
     return {"current": current, "timezone": data.get("timezone", "UTC"),
+            "hourly": {"time": hourly.get("time") or [],
+                       **{key: hourly.get(key) or [] for key in keys}},
             "fetched_at": time.time()}
+
+
+
+# ------------------------------------------------------------------ forecast aids
+_CONF_MODELS = ("ecmwf_ifs025", "gfs_seamless", "icon_seamless")
+_CONF_CACHE: dict[tuple, tuple[float, dict | None]] = {}
+_CLIMATE_CACHE: dict[tuple, tuple[float, dict | None]] = {}
+_CACHE_LOCK = threading.Lock()
+
+
+def fetch_confidence(lat: float, lon: float) -> dict | None:
+    """How much three forecast systems disagree, day by day. Free, no key."""
+    key = (round(lat, 2), round(lon, 2), datetime.now().date().isoformat())
+    with _CACHE_LOCK:
+        hit = _CONF_CACHE.get(key)
+    if hit and time.time() - hit[0] < 6 * 3600:
+        return hit[1]
+    params = {
+        "latitude": f"{lat:.3f}", "longitude": f"{lon:.3f}",
+        "daily": "temperature_2m_max,precipitation_sum",
+        "models": ",".join(_CONF_MODELS),
+        "forecast_days": 7, "timezone": "auto",
+    }
+    url = "https://api.open-meteo.com/v1/forecast?" + urllib.parse.urlencode(params)
+    try:
+        data = get_json(url, timeout=15, retries=1)
+    except NetworkError:
+        return None
+    daily = data.get("daily") or {}
+    dates = daily.get("time") or []
+    by_date = {}
+    overall = "high"
+    worst_date = ""
+    worst_spread = 0.0
+    order = {"high": 0, "medium": 1, "low": 2}
+    for i, date in enumerate(dates[:7]):
+        temps, rains = [], []
+        for model in _CONF_MODELS:
+            temp = (daily.get(f"temperature_2m_max_{model}") or [None])[i]
+            rain = (daily.get(f"precipitation_sum_{model}") or [None])[i]
+            if isinstance(temp, (int, float)):
+                temps.append(float(temp))
+            if isinstance(rain, (int, float)):
+                rains.append(float(rain))
+        if len(temps) < 2:
+            continue
+        spread = max(temps) - min(temps)
+        rain_spread = (max(rains) - min(rains)) if len(rains) >= 2 else 0.0
+        if spread <= 2.0 and rain_spread <= 3.0:
+            level = "high"
+        elif spread <= 4.0 and rain_spread <= 8.0:
+            level = "medium"
+        else:
+            level = "low"
+        if order[level] > order[overall]:
+            overall = level
+        if spread >= worst_spread:
+            worst_spread = spread
+            worst_date = str(date)
+        by_date[str(date)] = {"temp": round(spread, 1), "rain": round(rain_spread, 1),
+                              "level": level}
+    if not by_date:
+        return None
+    result = {"level": overall, "by_date": by_date, "worst": worst_date,
+              "spread": round(worst_spread, 1), "models": len(_CONF_MODELS)}
+    with _CACHE_LOCK:
+        _CONF_CACHE[key] = (time.time(), result)
+    return result
+
+
+def _climate_year(lat: float, lon: float, start: datetime, year: int) -> dict | None:
+    try:
+        first = start.replace(year=year)
+    except ValueError:  # 29 February
+        first = start.replace(year=year, day=28)
+    last = first + timedelta(days=6)
+    params = {
+        "latitude": f"{lat:.3f}", "longitude": f"{lon:.3f}",
+        "start_date": first.date().isoformat(), "end_date": last.date().isoformat(),
+        "daily": "temperature_2m_max,precipitation_sum", "timezone": "auto",
+    }
+    url = "https://archive-api.open-meteo.com/v1/archive?" + urllib.parse.urlencode(params)
+    try:
+        data = get_json(url, timeout=15, retries=1)
+    except NetworkError:
+        return None
+    daily = data.get("daily") or {}
+    temps = [v for v in (daily.get("temperature_2m_max") or []) if isinstance(v, (int, float))]
+    rains = [v for v in (daily.get("precipitation_sum") or []) if isinstance(v, (int, float))]
+    if len(temps) < 4:
+        return None
+    return {"temp": sum(temps) / len(temps), "rain": sum(rains) if rains else 0.0}
+
+
+def fetch_climate(lat: float, lon: float) -> dict | None:
+    """Compare the next week with the same week in the past ten years.
+
+    Uses the free Open-Meteo archive. The result stays in memory for a week,
+    so the ten small requests run rarely.
+    """
+    today = datetime.now().date()
+    key = (round(lat, 2), round(lon, 2), today.isoformat())
+    with _CACHE_LOCK:
+        hit = _CLIMATE_CACHE.get(key)
+    if hit and time.time() - hit[0] < 7 * 86400:
+        return hit[1]
+    start = datetime.combine(today, datetime.min.time())
+    years = list(range(today.year - 10, today.year))
+    results = parallel_map(lambda year: _climate_year(lat, lon, start, year), years, workers=4)
+    usable = [r for r in results if r]
+    if len(usable) < 5:
+        return None
+    result = {
+        "temp": round(sum(r["temp"] for r in usable) / len(usable), 1),
+        "rain": round(sum(r["rain"] for r in usable) / len(usable), 1),
+        "years": len(usable),
+        "first_year": years[0],
+        "last_year": years[-1],
+    }
+    with _CACHE_LOCK:
+        _CLIMATE_CACHE[key] = (time.time(), result)
+    return result
 
 
 def fetch_marine(lat: float, lon: float) -> dict | None:

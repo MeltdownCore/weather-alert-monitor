@@ -1,6 +1,7 @@
 """Radar page: animated RainViewer radar over NASA base tiles."""
 from __future__ import annotations
 
+import math
 import threading
 import time
 import tkinter as tk
@@ -322,6 +323,74 @@ class RadarPage(tk.Frame):
         if not self.frames and not self.loading_index:
             c.create_text(w / 2, h / 2 + 40, text="Radar data is not available yet.",
                           font=theme.font(10), fill=theme.TEXT_SOFT, tags="hud")
+        self._draw_warnings(w, h)
+
+    def _draw_warnings(self, w, h):
+        """Draw the official warning areas over the radar image."""
+        c = self.map
+        c.delete("warn")
+        key = self.app.settings.place_key(self.app.settings.place)
+        data = (self.app.place_data or {}).get(key, {}) or {}
+        warnings = data.get("nws") or []
+        cx, cy = radar.lonlat_to_world(self.center[0], self.center[1], self.zoom)
+        drawn = 0
+        for raw in warnings:
+            geom = raw.get("geometry") or {}
+            kind = geom.get("type")
+            coords = geom.get("coordinates") or []
+            if kind == "Polygon":
+                rings = [coords[0]] if coords else []
+            elif kind == "MultiPolygon":
+                rings = [poly[0] for poly in coords if poly]
+            else:
+                continue
+            sev = str(raw.get("severity") or "").lower()
+            color = theme.SEVERITY_COLOR.get(sev, theme.WARN)
+            for ring in rings:
+                pts = []
+                visible = False
+                for pair in ring or []:
+                    try:
+                        lon, lat = float(pair[0]), float(pair[1])
+                    except (IndexError, TypeError, ValueError):
+                        continue
+                    x, y = radar.lonlat_to_world(lat, lon, self.zoom)
+                    sx, sy = x - cx + w / 2, y - cy + h / 2
+                    pts.extend((sx, sy))
+                    if -60 <= sx <= w + 60 and -60 <= sy <= h + 60:
+                        visible = True
+                if visible and len(pts) >= 6:
+                    item = c.create_polygon(
+                        pts, fill=color, stipple="gray12", outline=color, width=1.6,
+                        tags=("warn",))
+                    c.tag_bind(item, "<Button-1>",
+                               lambda e: self.app.go_to("alerts"))
+                    drawn += 1
+        for event in data.get("gdacs") or []:
+            try:
+                lat, lon = float(event["lat"]), float(event["lon"])
+            except (KeyError, TypeError, ValueError):
+                continue
+            x, y = radar.lonlat_to_world(lat, lon, self.zoom)
+            sx, sy = x - cx + w / 2, y - cy + h / 2
+            if not (-80 <= sx <= w + 80 and -80 <= sy <= h + 80):
+                continue
+            mpp = 156543.03392 * max(0.15, math.cos(math.radians(lat))) / (2 ** self.zoom)
+            radius = max(10.0, min(260.0, 150000 / max(1, mpp)))
+            level = str(event.get("alertlevel") or "Green").lower()
+            color = (theme.EXTREME if level == "red" else theme.WARN
+                     if level == "orange" else theme.OK)
+            item = c.create_oval(sx - radius, sy - radius, sx + radius, sy + radius,
+                                 outline=color, width=1.6, dash=(4, 3), tags=("warn",))
+            c.tag_bind(item, "<Button-1>", lambda e: self.app.go_to("alerts"))
+            drawn += 1
+        if drawn:
+            paint.round_rect(c, 182, 18, 320, 48, 10, fill="#0B1424", outline="#1E2C44",
+                             tags="warn")
+            text = (i18n.t("radar.warning_one") if drawn == 1
+                    else i18n.t("radar.warnings", count=drawn))
+            c.create_text(192, 33, text=text, anchor="w",
+                          font=theme.font(8, "bold"), fill=theme.EXTREME, tags="warn")
 
     # ------------------------------------------------------------------ controls
     def toggle_play(self):
@@ -517,3 +586,5 @@ class RadarPage(tk.Frame):
     def refresh_data(self):
         self.place_chip.set(short_place(self.app.settings.place), theme.ACCENT)
         self._update_caption()
+        w, h = self._map_size()
+        self._draw_warnings(w, h)

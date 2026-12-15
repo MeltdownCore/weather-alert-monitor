@@ -13,6 +13,8 @@ No account. No API key. No payment. No tracking.
 
 ## What is new in 1.2
 
+**1.2.5:** custom alert rules, radar warning areas, forecast confidence, past-years comparison, an air chart and pollen outlook, a best outdoor window, notification reasons, voice alerts, a weather diary, seasonal mute, and travel mode.
+
 **1.2.4:** the update section can download and install a new version, then start it again with your settings.
 
 **1.2.3:** the forecast week starts today, not yesterday.
@@ -47,6 +49,10 @@ No account. No API key. No payment. No tracking.
 - Per-type switches, a minimum severity, and filters for official or forecast alerts.
 - Quiet hours with an option to let extreme alerts through.
 - Snooze all alerts for one hour from the tray or from a toast.
+- Your own wind, rain, heat, cold and pressure rules.
+- A seasonal mute for one alert type, with an optional end date.
+- Travel mode for another saved place, with automatic return.
+- A notification log that says why each alert did or did not send a popup.
 
 ### Weather
 
@@ -58,12 +64,17 @@ No account. No API key. No payment. No tracking.
 - Rain start nowcast: "Rain now" or "Rain in 15 min".
 - A comparison with the same hour yesterday.
 - Up to 8 saved places, with one active place at a time.
+- Forecast confidence, with a per-day temperature and rain spread.
+- A comparison with the 2016–2025 average for the week.
+- A dry daylight window for the next 12 hours.
+- Warning polygons and disaster circles on the radar.
 
 ### Health
 
 - Air quality: European AQI, US AQI, PM2.5, PM10 and ozone.
 - Pollen: grass, birch, alder, olive, ragweed and mugwort where the data exists
   (Europe).
+- 24-hour air quality chart and a 3-day pollen outlook.
 - UV index with a short advice line.
 - Visibility and dew point.
 - Sea and surf near the coast: wave height, wave period, wave direction and sea
@@ -76,7 +87,9 @@ No account. No API key. No payment. No tracking.
   anywhere; the position is saved.
 - Toast notifications with action buttons where Windows supports them.
 - Daily briefing at a time you choose.
-- Recent alert history.
+- Recent alert history and a notification log.
+- Voice alerts with a voice and speed choice.
+- A weather diary with all-time records and CSV export.
 - Start with Windows (optional).
 - Text sizes of 100%, 125% and 150%.
 - High-contrast theme.
@@ -209,6 +222,8 @@ To sign it with a certificate, see [Code signing](#code-signing).
 - `cache\` – weather cache and map tiles
 - `sounds\` – built-in tones and copies of your alert sounds
 - `logs\` – reserved for diagnostics
+- `weather_diary.json` – one row per day for the weather diary
+- `notification_log.json` – the latest notification reason for each alert
 
 Use **Settings → Data and privacy** to export your settings, import them on
 another PC, or reset the app.
@@ -226,6 +241,9 @@ another PC, or reset the app.
   the coast.
 - If the connection drops, the app retries every minute and keeps the last
   report on screen.
+- Voice alerts use the voices installed in Windows. The default voice works on
+  every Windows 10 and 11 PC.
+- The weather diary stores forecast values, not measured station observations.
 - The app checks GitHub for a new release about once a day. You can turn this off
   in Settings. When a newer release exists, Settings shows **Download and
   install**. The app downloads the exe, checks its version, closes, replaces the

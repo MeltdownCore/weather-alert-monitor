@@ -555,10 +555,95 @@ def derive_health_alerts(air: dict | None) -> list[Alert]:
     return out
 
 
+# ------------------------------------------------------------------ custom rules
+def derive_custom_alerts(weather: dict, place: dict, rules: dict | None) -> list[Alert]:
+    """Alerts from limits set by the user, not from a fixed forecast rule."""
+    rules = rules or {}
+    if not rules.get("enabled"):
+        return []
+    hourly = weather.get("hourly") or {}
+    times = hourly.get("time") or []
+    if not times:
+        return []
+    out: list[Alert] = []
+
+    def series(key):
+        return (hourly.get(key) or [])[:24]
+
+    def first_index(values, test):
+        for i, value in enumerate(values):
+            if isinstance(value, (int, float)) and test(value):
+                return i, float(value)
+        return None, None
+
+    def when(i):
+        return times[i] if 0 <= i < len(times) else ""
+
+    def add(title, category, severity, when_text, headline, description, key):
+        alert = _mk(title, category, severity, headline, description, onset=when_text, key=key)
+        alert.source = "Your rule"
+        alert.id = f"rule-{key}-{when_text[:10]}"
+        alert.icon = CATEGORY_META.get(category, CATEGORY_META["other"])[1]
+        out.append(alert)
+
+    wind = float(rules.get("wind") or 0)
+    if wind > 0:
+        i, value = first_index(series("gust"), lambda v: v >= wind)
+        if i is None:
+            i, value = first_index(series("wind"), lambda v: v >= wind)
+        if i is not None:
+            severe = value >= wind * 1.5
+            add("Your wind limit reached", "wind", "severe" if severe else "moderate",
+                when(i), f"Wind near {value:.0f} km/h around {when(i)[11:16]}",
+                f"This is at or above your limit of {wind:.0f} km/h. Secure loose objects "
+                "outside and take care near trees and buildings.", "wind")
+
+    rain = float(rules.get("rain") or 0)
+    if rain > 0:
+        i, value = first_index(series("precip"), lambda v: v >= rain)
+        if i is not None:
+            severe = value >= rain * 1.5
+            add("Your rain limit reached", "rain", "severe" if severe else "moderate",
+                when(i), f"Rain near {value:.1f} mm in one hour around {when(i)[11:16]}",
+                f"This is at or above your limit of {rain:.1f} mm in one hour. "
+                "Check drains and take care on low roads.", "rain")
+
+    heat = float(rules.get("heat") or 0)
+    if heat > 0:
+        i, value = first_index(series("temp"), lambda v: v >= heat)
+        if i is not None:
+            severe = value >= heat + 4
+            add("Your heat limit reached", "heat", "severe" if severe else "moderate",
+                when(i), f"Temperature near {value:.0f} °C around {when(i)[11:16]}",
+                f"This is at or above your limit of {heat:.0f} °C. Drink water, "
+                "use shade and check on people who are alone.", "heat")
+
+    cold = float(rules.get("cold") or 0)
+    if cold != 0:
+        i, value = first_index(series("temp"), lambda v: v <= cold)
+        if i is not None:
+            severe = value <= cold - 5
+            add("Your cold limit reached", "cold", "severe" if severe else "moderate",
+                when(i), f"Temperature near {value:.0f} °C around {when(i)[11:16]}",
+                f"This is at or below your limit of {cold:.0f} °C. Protect plants, "
+                "pipes and anyone who sleeps outside.", "cold")
+
+    drop_limit = float(rules.get("pressure_drop") or 0)
+    if drop_limit > 0 and not any(a.category == "wind" for a in out):
+        drop = weather.get("current", {}).get("pressure_drop_3h")
+        if isinstance(drop, (int, float)) and drop >= drop_limit:
+            add("Fast pressure drop", "wind", "severe" if drop >= drop_limit * 1.5 else "moderate",
+                when(0), f"Pressure fell {drop:.1f} hPa in three hours",
+                    "A fast drop often comes before strong wind or a storm. "
+                    "Check the forecast and secure loose objects outside.", "pressure")
+    return out
+
+
 # ------------------------------------------------------------------ combine
 def build_alerts(weather: dict | None, place: dict, nws: list | None = None,
                  gdacs: list | None = None, spc: dict | None = None,
-                 eccc: list | None = None, air: dict | None = None) -> list[Alert]:
+                 eccc: list | None = None, air: dict | None = None,
+                 settings=None) -> list[Alert]:
     alerts: list[Alert] = []
     for raw in nws or []:
         try:
@@ -585,16 +670,37 @@ def build_alerts(weather: dict | None, place: dict, nws: list | None = None,
             alerts.extend(derive_alerts(weather, place))
         except Exception:
             pass
+        if settings is not None:
+            try:
+                alerts.extend(derive_custom_alerts(
+                    weather, place, settings.get("custom_rules", {}) or {}))
+            except Exception:
+                pass
     try:
         alerts.extend(derive_health_alerts(air))
     except Exception:
         pass
 
-    # de-duplicate: official wins over derived for the same category
+    # de-duplicate: official wins over derived for the same category. A user
+    # rule can replace the general forecast alert with the same category, but
+    # only when the rule is at least as severe. A lower limit must never hide
+    # a more serious built-in forecast alert.
     official_cats = {a.category for a in alerts if not a.derived}
+    custom_rank: dict[str, int] = {}
+    builtin_rank: dict[str, int] = {}
+    for alert in alerts:
+        if alert.source == "Your rule":
+            custom_rank[alert.category] = max(custom_rank.get(alert.category, 0), alert.rank)
+        elif alert.derived:
+            builtin_rank[alert.category] = max(builtin_rank.get(alert.category, 0), alert.rank)
     merged: list[Alert] = []
     for alert in alerts:
         if alert.derived and alert.category in official_cats:
+            continue
+        if alert.source == "Your rule" and builtin_rank.get(alert.category, -1) > alert.rank:
+            continue
+        if (alert.source != "Your rule" and alert.derived
+                and custom_rank.get(alert.category, -1) >= alert.rank):
             continue
         merged.append(alert)
     merged.sort(key=lambda a: (-a.rank, a.title.lower()))
@@ -613,32 +719,60 @@ def in_quiet_hours(settings, now=None) -> bool:
     return current >= start or current < end
 
 
+def _decision_state(settings) -> dict:
+    return {
+        "enabled": bool(settings.get("notifications", True)),
+        "snoozed": float(settings.get("snooze_until", 0) or 0) > time.time(),
+        "floor": SEVERITY_RANK.get(settings.get("notify_min_severity", "minor"), 0),
+        "types": settings.get("notify_types", {}) or {},
+        "mutes": settings.get("mutes", {}) or {},
+        "today": datetime.now().date().isoformat(),
+        "quiet": in_quiet_hours(settings),
+        "quiet_allow": (settings.get("quiet_hours", {}) or {}).get("allow_extreme", True),
+        "official": bool(settings.get("notify_official", True)),
+        "derived": bool(settings.get("notify_derived", True)),
+    }
+
+
+def notification_reason(alert: Alert, state: dict) -> str:
+    """One decision table for both sending and explaining notifications."""
+    if not state["enabled"]:
+        return "off"
+    if state["snoozed"]:
+        return "snooze"
+    if alert.rank < state["floor"]:
+        return "severity"
+    if not state["types"].get(alert.category, True):
+        return "type"
+    if str(state["mutes"].get(alert.category) or "") >= state["today"]:
+        return "mute"
+    if state["quiet"] and not (state["quiet_allow"] and alert.rank >= 3):
+        return "quiet"
+    if alert.derived and not state["derived"]:
+        return "forecast"
+    if not alert.derived and not state["official"]:
+        return "official"
+    return "sent"
+
+
 def filter_for_notifications(alerts: list[Alert], settings) -> list[Alert]:
-    if float(settings.get("snooze_until", 0) or 0) > time.time():
+    state = _decision_state(settings)
+    fresh = [a for a in alerts if notification_reason(a, state) == "sent"]
+    if state["snoozed"] or not state["enabled"]:
         return []
-    min_sev = settings.get("notify_min_severity", "minor")
-    floor = SEVERITY_RANK.get(min_sev, 0)
-    allow_official = settings.get("notify_official", True)
-    allow_derived = settings.get("notify_derived", True)
-    types = settings.get("notify_types", {}) or {}
-    quiet = in_quiet_hours(settings)
-    quiet_allow = (settings.get("quiet_hours", {}) or {}).get("allow_extreme", True)
-    fresh = []
+    return [a for a in fresh if not settings.was_seen(a.signature())]
+
+
+def explain_notifications(alerts: list[Alert], settings) -> list[dict]:
+    """Say why each active alert will or will not send a Windows popup."""
+    state = _decision_state(settings)
+    out = []
     for alert in alerts:
-        if alert.rank < floor:
-            continue
-        if not types.get(alert.category, True):
-            continue
-        if quiet and not (quiet_allow and alert.rank >= 3):
-            continue
-        if alert.derived and not allow_derived:
-            continue
-        if not alert.derived and not allow_official:
-            continue
-        if settings.was_seen(alert.signature()):
-            continue
-        fresh.append(alert)
-    return fresh
+        reason = notification_reason(alert, state)
+        if reason == "sent" and settings.was_seen(alert.signature()):
+            reason = "seen"
+        out.append({"alert": alert, "reason": reason, "sent": reason == "sent"})
+    return out
 
 
 def now_iso() -> str:

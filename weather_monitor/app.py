@@ -6,14 +6,15 @@ import queue
 import threading
 import time
 import tkinter as tk
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
-from . import api, commands, config, i18n, theme, toasts, tray, updater
-from .alerts import build_alerts, filter_for_notifications, in_quiet_hours
+from . import api, commands, config, diary, i18n, theme, toasts, tray, updater, voice
+from .alerts import (build_alerts, explain_notifications, filter_for_notifications,
+                     in_quiet_hours)
 from .mini import MiniWindow
 from .sounds import player as sound_player, probe_duration, resolve_sound
-from .store import JsonCache, Settings, append_history
+from .store import (JsonCache, Settings, append_history, append_notification_log)
 from .ui import paint
 from .ui.anim import Anim
 from .ui.icons import draw_icon, set_window_icon
@@ -198,6 +199,10 @@ class WeatherApp(tk.Tk):
         self.alerts = []
         self.place_data: dict[str, dict] = {}
         self.radar_index = None
+        self.confidence = None
+        self.climate = None
+        self.climate_key = ""
+        self.climate_busy = False
         self.last_update = 0.0
         self.next_refresh_at = time.time() + self.settings.refresh_seconds()
         self.status = "idle"
@@ -383,12 +388,19 @@ class WeatherApp(tk.Tk):
     def switch_place(self, key: str):
         if self.settings.place_key(self.settings.place) == key:
             return
+        travel = self.settings.get("travel", {}) or {}
+        if travel.get("place_key") and travel.get("place_key") != key:
+            self.settings.set("travel", {"place_key": "", "name": "", "until": "",
+                                         "previous": ""})
         if not self.settings.select_place(key):
             return
         self.settings.save()
         self.weather = None
         self.alerts = []
         self.place_data = {}
+        self.confidence = None
+        self.climate = None
+        self.climate_key = ""
         self.status = "idle"
         self.last_update = 0
         self.next_refresh_at = time.time() + 0.5
@@ -563,7 +575,7 @@ class WeatherApp(tk.Tk):
     @staticmethod
     def _blank_item() -> dict:
         return {"weather": None, "nws": [], "gdacs": [], "spc": None,
-                "eccc": [], "air": None, "marine": None}
+                "eccc": [], "air": None, "marine": None, "confidence": None}
 
     def _fetch_place(self, place, active_key):
         item = self._blank_item()
@@ -597,6 +609,10 @@ class WeatherApp(tk.Tk):
                 item["marine"] = api.fetch_marine(place["lat"], place["lon"])
             except Exception:
                 item["marine"] = None
+            try:
+                item["confidence"] = api.fetch_confidence(place["lat"], place["lon"])
+            except Exception:
+                item["confidence"] = None
         return self.settings.place_key(place), item, error
 
     def _poll(self):
@@ -623,6 +639,8 @@ class WeatherApp(tk.Tk):
                             page.on_radar_base(*payload)
                     elif kind == "update":
                         self._on_update_result(payload)
+                    elif kind == "climate":
+                        self._on_climate(payload)
                 except Exception:
                     continue
         finally:
@@ -657,6 +675,7 @@ class WeatherApp(tk.Tk):
             self.last_update = time.time()
             self.error_text = ""
         self.weather = weather
+        self.confidence = active.get("confidence")
         if not offline:
             self.last_update = time.time()
         self.status = "offline" if offline else "live"
@@ -674,12 +693,14 @@ class WeatherApp(tk.Tk):
                 "weather": weather if key == active_key else item.get("weather"),
                 "air": item.get("air"),
                 "marine": item.get("marine"),
+                "nws": item.get("nws") or [],
+                "gdacs": item.get("gdacs") or [],
             }
             try:
                 found = build_alerts(
                     weather if key == active_key else item.get("weather"),
                     place, item.get("nws"), item.get("gdacs"), item.get("spc"),
-                    item.get("eccc"), item.get("air"))
+                    item.get("eccc"), item.get("air"), settings=self.settings)
             except Exception:
                 found = []
             for alert in found:
@@ -688,6 +709,12 @@ class WeatherApp(tk.Tk):
             alerts.extend(found)
         alerts.sort(key=lambda a: (-a.rank, (a.place or ""), a.title.lower()))
         self.alerts = alerts
+        try:
+            here = self.settings.place.get("name") or ""
+            mine = [a for a in alerts if not a.place or a.place == here]
+            diary.record_day(weather, self.settings.place, mine)
+        except Exception:
+            pass
         self.next_refresh_at = time.time() + self.settings.refresh_seconds()
         self._update_status_ui()
         self._broadcast()
@@ -722,12 +749,108 @@ class WeatherApp(tk.Tk):
         except Exception:
             pass
 
+    def load_climate(self, force: bool = False):
+        """Fetch the ten-year comparison once, without blocking the weather."""
+        if not self.settings.has_place or self.climate_busy:
+            return
+        key = self.settings.place_key(self.settings.place)
+        if not force and self.climate_key == key:
+            return
+        self.climate_busy = True
+        lat, lon = self.settings.place["lat"], self.settings.place["lon"]
+
+        def work():
+            result = None
+            try:
+                result = api.fetch_climate(float(lat), float(lon))
+            except Exception:
+                result = None
+            self.queue.put(("climate", 0, (key, result)))
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def _on_climate(self, payload):
+        self.climate_busy = False
+        key, result = payload
+        if key != self.settings.place_key(self.settings.place):
+            return
+        self.climate = result
+        self.climate_key = key
+        page = self.pages.get("forecast")
+        if page is not None:
+            try:
+                page.refresh_data()
+            except Exception:
+                pass
+
+    def _place_today(self, key: str = "") -> str:
+        """Today at the place, from its weather offset when the data is ready."""
+        key = key or self.settings.place_key(self.settings.place)
+        data = (self.place_data or {}).get(key) or {}
+        weather = data.get("weather")
+        if not weather and key == self.settings.place_key(self.settings.place):
+            weather = self.weather
+        if not isinstance(weather, dict) or weather.get("utc_offset") is None:
+            return datetime.now().date().isoformat()
+        try:
+            offset = int(weather.get("utc_offset") or 0)
+        except (TypeError, ValueError):
+            offset = 0
+        return (datetime.now(timezone.utc) + timedelta(seconds=offset)).date().isoformat()
+
+    def start_travel(self, key: str, days: int = 7):
+        place = next((p for p in self.settings.places
+                      if self.settings.place_key(p) == key), None)
+        if place is None:
+            return
+        current = self.settings.get("travel", {}) or {}
+        previous = current.get("previous") or self.settings.place_key(self.settings.place)
+        start = date.fromisoformat(self._place_today(key))
+        until = (start + timedelta(days=max(1, int(days)) - 1)).isoformat()
+        self.settings.set("travel", {
+            "place_key": key, "name": place.get("name") or "",
+            "until": until, "previous": previous,
+        })
+        self.settings.save()
+        self.switch_place(key)
+
+    def end_travel(self, auto: bool = False):
+        travel = self.settings.get("travel", {}) or {}
+        previous = travel.get("previous") or ""
+        name = travel.get("name") or ""
+        self.settings.set("travel", {"place_key": "", "name": "", "until": "",
+                                     "previous": ""})
+        self.settings.save()
+        if previous and previous != self.settings.place_key(self.settings.place):
+            self.switch_place(previous)
+        else:
+            self._broadcast()
+        if auto:
+            try:
+                toasts.show_toast("Travel mode ended",
+                                  f"Back to {self.settings.place.get('name') or 'your home place'}."
+                                  + (f" The trip to {name} is over." if name else ""))
+            except Exception:
+                pass
+
+    def _check_travel(self):
+        travel = self.settings.get("travel", {}) or {}
+        until = str(travel.get("until") or "")
+        if until and self._place_today() > until:
+            self.end_travel(auto=True)
+
     # ------------------------------------------------------------------ notifications
     def _handle_notifications(self):
-        if self.shell is None or not self.settings.get("notifications", True):
+        if self.shell is None:
+            self._log_notification_decisions(set(), forced="off")
+            return
+        if not self.settings.get("notifications", True):
+            self._log_notification_decisions(set(), forced="off")
             return
         fresh = filter_for_notifications(self.alerts, self.settings)[:3]
+        sent = {alert.signature() for alert in fresh}
         if not fresh:
+            self._log_notification_decisions(set())
             return
         for alert in fresh:
             self.settings.mark_seen(alert.signature())
@@ -766,6 +889,40 @@ class WeatherApp(tk.Tk):
         quiet = in_quiet_hours(self.settings)
         if not quiet or top.rank >= 3:
             self.play_alert_sound(top.sound)
+        self._speak_alerts(fresh)
+        self._log_notification_decisions(sent)
+
+    def _log_notification_decisions(self, sent: set[str], forced: str = "") -> None:
+        """Save one reason for each active alert, after the send limit is known."""
+        try:
+            rows = []
+            for item in explain_notifications(self.alerts, self.settings):
+                alert = item["alert"]
+                reason = forced or item["reason"]
+                if not forced and alert.signature() in sent:
+                    reason = "sent"
+                elif not forced and reason == "sent":
+                    reason = "limit"
+                rows.append({
+                    "id": alert.signature(), "title": alert.title,
+                    "place": alert.place or "", "reason": reason,
+                    "severity": alert.severity, "t": int(time.time()),
+                })
+            append_notification_log(rows)
+        except Exception:
+            pass
+
+    def _speak_alerts(self, alerts):
+        rule = self.settings.get("voice", {}) or {}
+        if not rule.get("enabled") or not alerts:
+            return
+        top = alerts[0]
+        if rule.get("extreme_only") and top.rank < 2:
+            return
+        text = f"{top.title}. {top.headline or top.description}".strip()
+        threading.Thread(target=voice.speak,
+                         args=(text, int(rule.get("rate") or 0), str(rule.get("name") or "")),
+                         daemon=True).start()
 
     def play_alert_sound(self, key="generic"):
         if not self.settings.get("sound_enabled", True):
@@ -850,6 +1007,13 @@ class WeatherApp(tk.Tk):
                               "https://open-meteo.com")
         except Exception:
             pass
+        rule_voice = self.settings.get("voice", {}) or {}
+        if rule_voice.get("enabled") and not rule_voice.get("extreme_only"):
+            threading.Thread(
+                target=voice.speak,
+                args=(f"Daily weather briefing. {body}", int(rule_voice.get("rate") or 0),
+                      str(rule_voice.get("name") or "")),
+                daemon=True).start()
 
     def _pending_update_version(self) -> str:
         return str((self.settings.get("updates", {}) or {}).get("pending", "") or "")
@@ -1014,6 +1178,7 @@ class WeatherApp(tk.Tk):
         except tk.TclError:
             return
         self._poll_tray()
+        self._check_travel()
         if self.shell is None or getattr(self, "ring", None) is None:
             self._tick_job = self.after(1000, self._tick)
             return
@@ -1106,6 +1271,9 @@ class WeatherApp(tk.Tk):
         self.weather = None
         self.alerts = []
         self.place_data = {}
+        self.confidence = None
+        self.climate = None
+        self.climate_key = ""
         self.status = "idle"
         self.last_update = 0
         self.next_refresh_at = time.time() + 0.5

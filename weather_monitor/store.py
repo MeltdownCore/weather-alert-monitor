@@ -247,3 +247,47 @@ def clear_history() -> None:
             config.ALERT_LOG.unlink(missing_ok=True)
         except OSError:
             pass
+
+
+# ------------------------------------------------------------------ notification decisions
+_notify_lock = threading.Lock()
+
+
+def load_notification_log(limit: int = 20) -> list[dict]:
+    try:
+        raw = json.loads(config.NOTIFY_LOG.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+    if not isinstance(raw, list):
+        return []
+    rows = [row for row in raw if isinstance(row, dict)]
+    rows.sort(key=lambda row: float(row.get("t") or 0), reverse=True)
+    return rows[:limit]
+
+
+def append_notification_log(entries: list[dict], limit: int = 100) -> None:
+    """Keep the latest decision for each alert, so it survives an all-clear."""
+    if not entries:
+        return
+    with _notify_lock:
+        rows = load_notification_log(limit=1000)
+        by_id = {str(row.get("id") or ""): row for row in rows}
+        for entry in entries:
+            if isinstance(entry, dict) and entry.get("id"):
+                by_id[str(entry["id"])] = entry
+        merged = sorted(by_id.values(), key=lambda row: float(row.get("t") or 0),
+                        reverse=True)[:limit]
+        tmp = config.NOTIFY_LOG.with_suffix(".tmp")
+        try:
+            tmp.write_text(json.dumps(merged, indent=1, ensure_ascii=False), encoding="utf-8")
+            os.replace(tmp, config.NOTIFY_LOG)
+        except OSError:
+            pass
+
+
+def clear_notification_log() -> None:
+    with _notify_lock:
+        try:
+            config.NOTIFY_LOG.unlink(missing_ok=True)
+        except OSError:
+            pass

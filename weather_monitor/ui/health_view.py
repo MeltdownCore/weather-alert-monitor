@@ -4,7 +4,7 @@ from __future__ import annotations
 import tkinter as tk
 
 from .. import i18n, theme
-from ..utils import compass_long, fmt_temp, human_time_ago, mix
+from ..utils import compass_long, day_name, fmt_temp, human_time_ago, mix
 from . import paint
 from .icons import draw_icon
 from .widgets import RoundCard, label
@@ -30,6 +30,56 @@ def pollen_word(value) -> tuple[str, str]:
     if value < 200:
         return "High", theme.SEVERE
     return "Very high", theme.EXTREME
+
+
+class LineMini(tk.Canvas):
+    """Small line chart for the air quality forecast."""
+
+    def __init__(self, master, height=52, bg=theme.CARD):
+        super().__init__(master, height=height, bg=bg, highlightthickness=0, bd=0)
+        self.h = height
+        self.bg = bg
+        self.times = []
+        self.values = []
+        self.bind("<Configure>", lambda e: self._draw())
+
+    def set_data(self, times, values):
+        self.times = list(times)[:24]
+        self.values = list(values)[:24]
+        self._draw()
+
+    def _draw(self):
+        self.delete("all")
+        w = self.winfo_width()
+        h = self.h
+        if w < 30:
+            return
+        pairs = [(t, v) for t, v in zip(self.times, self.values)
+                 if isinstance(v, (int, float))]
+        if len(pairs) < 2:
+            self.create_text(w / 2, h / 2, text="No forecast data", font=theme.font(8),
+                             fill=theme.MUTED_DIM)
+            return
+        values = [v for _t, v in pairs]
+        lo, hi = min(values), max(values)
+        span = max(4.0, hi - lo)
+        pad_l, pad_r, pad_t, pad_b = 4, 4, 8, 14
+        n = len(pairs)
+        step = (w - pad_l - pad_r) / max(1, n - 1)
+        points = []
+        for i, (_t, v) in enumerate(pairs):
+            x = pad_l + i * step
+            y = pad_t + (h - pad_t - pad_b) * (1 - (v - lo) / span)
+            points.extend((x, y))
+        area = points + [points[-2], h - pad_b, points[0], h - pad_b]
+        self.create_polygon(area, fill=mix(self.bg, theme.ACCENT, 0.13), outline="")
+        self.create_line(points, fill=theme.ACCENT, width=2, smooth=True, splinesteps=12)
+        self.create_text(2, h - 7, text=str(pairs[0][0])[11:16], anchor="w",
+                         font=theme.font(7), fill=theme.MUTED_DIM)
+        self.create_text(w - 2, h - 7, text=str(pairs[-1][0])[11:16], anchor="e",
+                         font=theme.font(7), fill=theme.MUTED_DIM)
+        self.create_text(w - 2, 7, text=f"max {hi:.0f}", anchor="e", font=theme.font(7),
+                         fill=theme.MUTED)
 
 
 class HealthPage(tk.Frame):
@@ -92,6 +142,12 @@ class HealthPage(tk.Frame):
         self.air_note = label(air_card.body, "", 8, fg=theme.WARN, bg=air_card.fill,
                               wraplength=640, justify="left")
         self.air_note.pack(anchor="w", pady=(6, 0))
+        aq_head = tk.Frame(air_card.body, bg=air_card.fill)
+        aq_head.pack(fill="x", pady=(6, 0))
+        label(aq_head, i18n.t("health.air_forecast").upper(), 7, "bold", theme.MUTED,
+              bg=air_card.fill).pack(side="left")
+        self.air_chart = LineMini(air_card.body, height=48, bg=air_card.fill)
+        self.air_chart.pack(fill="x", expand=True)
 
         # ---------------------------------------------------------- pollen
         pollen_card = RoundCard(top, radius=18, pad=18)
@@ -116,6 +172,9 @@ class HealthPage(tk.Frame):
             value.pack(side="right")
             self.pollen_rows[key] = value
         self.pollen_note.pack(anchor="w", pady=(8, 0))
+        self.pollen_forecast = label(pollen_card.body, "", 8, fg=theme.TEXT_SOFT,
+                                     bg=pollen_card.fill, wraplength=300, justify="left")
+        self.pollen_forecast.pack(anchor="w", pady=(6, 0))
 
         # ---------------------------------------------------------- UV / sea
         bottom = tk.Frame(self, bg=theme.BG)
@@ -197,6 +256,7 @@ class HealthPage(tk.Frame):
         marine = data.get("marine")
         weather = data.get("weather") or self.app.weather or {}
         cur = weather.get("current") or {}
+        self._now_key = str(cur.get("time") or "")[:13]
         if self.app.last_update:
             self.updated.config(text=f"{i18n.t('app.updated')} "
                                      f"{human_time_ago(__import__('time').time() - self.app.last_update)}")
@@ -238,6 +298,21 @@ class HealthPage(tk.Frame):
         else:
             advice = i18n.t("health.advice_bad")
         self.aqi_advice.config(text=advice)
+        self._show_air_forecast(air)
+
+    def _show_air_forecast(self, air) -> None:
+        hourly = (air or {}).get("hourly") or {}
+        times = hourly.get("time") or []
+        values = hourly.get("european_aqi") or []
+        if not any(isinstance(v, (int, float)) for v in values):
+            values = hourly.get("us_aqi") or []
+        start = 0
+        now = getattr(self, "_now_key", "")
+        for i, stamp in enumerate(times):
+            if str(stamp)[:13] >= now:
+                start = i
+                break
+        self.air_chart.set_data(times[start:start + 24], values[start:start + 24])
 
     def _show_pollen(self, air) -> None:
         cur = (air or {}).get("current") or {}
@@ -248,6 +323,30 @@ class HealthPage(tk.Frame):
             self.pollen_rows[key].config(text=word if val is not None else "—", fg=color)
             found = found or val is not None
         self.pollen_note.config(text="" if found else i18n.t("health.pollen_note"))
+        self._show_pollen_forecast(air)
+
+    def _show_pollen_forecast(self, air) -> None:
+        hourly = (air or {}).get("hourly") or {}
+        times = hourly.get("time") or []
+        rows = {key: hourly.get(key) or [] for key, _name in POLLEN_ROWS}
+        days = {}
+        for i, stamp in enumerate(times[:72]):
+            vals = [series[i] for series in rows.values()
+                    if i < len(series) and isinstance(series[i], (int, float))]
+            if not vals:
+                continue
+            day = str(stamp)[:10]
+            days[day] = max(days.get(day, 0), max(vals))
+        parts = []
+        for day, value in list(days.items())[:3]:
+            word, _color = pollen_word(value)
+            try:
+                name = day_name(day, today=(day == str(times[0])[:10]))
+            except Exception:
+                name = day[5:]
+            parts.append(f"{name} {word.lower()}")
+        self.pollen_forecast.config(
+            text=(i18n.t("health.pollen_forecast") + "  " + " · ".join(parts)) if parts else "")
 
     def _show_uv(self, cur) -> None:
         uv = cur.get("uv")

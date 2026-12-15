@@ -3,11 +3,12 @@ from __future__ import annotations
 
 import time
 import tkinter as tk
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from .. import i18n, theme
 from ..utils import (clamp, fmt_pressure, fmt_speed, fmt_temp, human_time_ago, mix,
-                     pressure_unit_label, speed_unit_label, temp_unit_label, truncate)
+                     pressure_unit_label, short_place, speed_unit_label, temp_unit_label,
+                     truncate)
 from . import paint
 from .anim import Anim
 from .icons import draw_icon
@@ -357,8 +358,11 @@ class ForecastStrip(RoundCard):
                              bg=self.fill, cursor="hand2")
         self.link.pack(side="right")
         self.link.bind("<Button-1>", lambda e: self.app.go_to("forecast"))
+        self.best = label(self.body, "", 8, fg=theme.ACCENT2, bg=self.fill,
+                          justify="left", anchor="w")
+        self.best.pack(fill="x", pady=(3, 0))
         self.row = tk.Frame(self.body, bg=self.fill)
-        self.row.pack(fill="both", expand=True, pady=(8, 0))
+        self.row.pack(fill="both", expand=True, pady=(6, 0))
         self.tiles = []
 
     def refresh_data(self):
@@ -367,7 +371,9 @@ class ForecastStrip(RoundCard):
         weather = self.app.weather
         if not weather:
             label(self.row, "Waiting for forecast data…", 9, fg=theme.MUTED, bg=self.fill).pack()
+            self.best.config(text="")
             return
+        self._show_best(weather)
         daily = weather["daily"]
         unit = self.app.settings.temp_unit()
         for i in range(min(7, len(daily.get("time", [])))):
@@ -378,6 +384,85 @@ class ForecastStrip(RoundCard):
                            i == 0, unit=unit, bg=self.fill)
             tile.pack(side="left", fill="both", expand=True)
             self.tiles.append(tile)
+
+    def _show_best(self, weather):
+        hourly = weather.get("hourly") or {}
+        times = (hourly.get("time") or [])[:12]
+        temp = (hourly.get("temp") or [])[:12]
+        prob = (hourly.get("prob") or [])[:12]
+        rain = (hourly.get("precip") or [])[:12]
+        wind = (hourly.get("wind") or [])[:12]
+        uv = (hourly.get("uv") or [])[:12]
+        daily = weather.get("daily") or {}
+        dates = daily.get("time") or []
+        sunrise = daily.get("sunrise") or []
+        sunset = daily.get("sunset") or []
+
+        def daylight(stamp):
+            day = str(stamp)[:10]
+            if day not in dates:
+                return True
+            idx = dates.index(day)
+            try:
+                rise, down = str(sunrise[idx])[11:16], str(sunset[idx])[11:16]
+            except (IndexError, TypeError):
+                return True
+            return bool(rise and down) and rise <= str(stamp)[11:16] < down
+
+        best = None
+        saw_day = False
+        for i in range(max(0, len(times) - 1)):
+            vals = [i, i + 1]
+            if not daylight(times[i]) or not daylight(times[i + 1]):
+                continue
+            saw_day = True
+            p = max((prob[j] if j < len(prob) and isinstance(prob[j], (int, float)) else 0)
+                    for j in vals)
+            r = sum((rain[j] if j < len(rain) and isinstance(rain[j], (int, float)) else 0)
+                    for j in vals)
+            if p >= 55 or r >= 0.6:
+                continue
+            w = max((wind[j] if j < len(wind) and isinstance(wind[j], (int, float)) else 0)
+                    for j in vals)
+            u = max((uv[j] if j < len(uv) and isinstance(uv[j], (int, float)) else 0)
+                    for j in vals)
+            t = sum((temp[j] if j < len(temp) and isinstance(temp[j], (int, float)) else 15)
+                    for j in vals) / 2
+            score = (100 - p * 0.7 - max(0, w - 20) * 1.5 - max(0, u - 7) * 10
+                     - max(0, t - 27) * 6 - max(0, 8 - t) * 4)
+            if best is None or score > best[0]:
+                best = (score, i, p, w)
+        parts = []
+        if best:
+            _score, i, p, w = best
+            start = times[i][11:16]
+            try:
+                end = (datetime.fromisoformat(times[i]) + timedelta(hours=2)).strftime("%H:%M")
+            except (TypeError, ValueError):
+                end = times[i + 1][11:16]
+            note = i18n.t("dash.best_window", start=start, end=end)
+            if w < 20:
+                note += " · " + i18n.t("dash.calm")
+            parts.append(note)
+        else:
+            parts.append(i18n.t("dash.no_day_window" if not saw_day else "dash.no_dry_window"))
+        commutes = []
+        active_key = self.app.settings.place_key(self.app.settings.place)
+        places = {self.app.settings.place_key(p): p for p in self.app.settings.places}
+        rows = [(active_key, weather)] + [(k, v.get("weather")) for k, v in
+                                          (self.app.place_data or {}).items() if k != active_key]
+        for key, data in rows[:2]:
+            h = (data or {}).get("hourly") or {}
+            stamps = h.get("time") or []
+            probs = h.get("prob") or []
+            for j, stamp in enumerate(stamps):
+                if str(stamp)[11:16] == "08:00" and j < len(probs) and isinstance(probs[j], (int, float)):
+                    name = short_place(places.get(key) or {}) if key != active_key else ""
+                    commutes.append((f"{name} " if name else "") + f"{probs[j]:.0f}%")
+                    break
+        if commutes:
+            parts.append(i18n.t("dash.commute_multi", values=", ".join(commutes)))
+        self.best.config(text="  ·  ".join(parts))
 
 
 class DashboardPage(tk.Frame):

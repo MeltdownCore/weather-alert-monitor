@@ -10,11 +10,12 @@ import threading
 import time
 import tkinter as tk
 import webbrowser
+from datetime import date, timedelta
 from pathlib import Path
 from tkinter import colorchooser, filedialog, messagebox
 
-from .. import api, autostart, config, i18n, sounds, theme, toasts, updater
-from ..store import _merge, clear_history
+from .. import api, autostart, config, diary, i18n, sounds, theme, toasts, updater, voice
+from ..store import _merge, clear_history, clear_notification_log
 from ..utils import mix
 from . import paint
 from .icons import draw_icon, set_window_icon
@@ -458,7 +459,10 @@ class SettingsPage(tk.Frame):
         self.places_fill = places.fill
         self.places_box = tk.Frame(places.content, bg=places.fill)
         self.places_box.pack(fill="x")
+        self.travel_box = tk.Frame(places.content, bg=places.fill)
+        self.travel_box.pack(fill="x", pady=(8, 0))
         self._render_places()
+        self._render_travel()
 
         # ---------------- units
         units = Section(wrap, i18n.t("settings.units"), "", "forecast", "#B98CFF")
@@ -572,6 +576,89 @@ class SettingsPage(tk.Frame):
         label(notif.content, i18n.t("settings.briefing_note"), 8, fg=theme.MUTED_DIM,
               bg=notif.fill).pack(anchor="w", pady=(3, 0))
 
+        # ---------------- custom rules
+        rules = self.app.settings.get("custom_rules", {}) or {}
+        rsec = Section(wrap, i18n.t("settings.rules"), i18n.t("rules.note"), "gauge", "#FFB35C")
+        rsec.pack(fill="x", pady=(0, 12))
+        self.rules_toggle = self._toggle_row(
+            rsec, i18n.t("rules.enabled"), rules.get("enabled", False),
+            self._set_rules_enabled)
+        self.rule_entries = {}
+        self.rule_units = {}
+        for key, title, unit in (
+                ("wind", i18n.t("rules.wind"), self._wind_unit_label()),
+                ("rain", i18n.t("rules.rain"), "mm/h"),
+                ("heat", i18n.t("rules.heat"), f"°{self.app.settings.temp_unit().upper()}"),
+                ("cold", i18n.t("rules.cold"), f"°{self.app.settings.temp_unit().upper()}"),
+                ("pressure_drop", i18n.t("rules.pressure"), "hPa/3h")):
+            row = tk.Frame(rsec.content, bg=rsec.fill)
+            row.pack(fill="x", pady=2)
+            label(row, title, 9, fg=theme.TEXT_SOFT, bg=rsec.fill).pack(side="left")
+            entry = self._rule_entry(row, key, rules.get(key, 0))
+            self.rule_entries[key] = entry
+            self.rule_units[key] = unit
+            label(row, unit, 8, fg=theme.MUTED, bg=rsec.fill).pack(side="left", padx=(6, 0))
+        label(rsec.content, i18n.t("rules.off_note"), 8, fg=theme.MUTED_DIM,
+              bg=rsec.fill).pack(anchor="w", pady=(4, 0))
+
+        # ---------------- seasonal mute
+        msec = Section(wrap, i18n.t("settings.mute"), i18n.t("mute.note"), "bell", "#B98CFF")
+        msec.pack(fill="x", pady=(0, 12))
+        self.mute_fill = msec.fill
+        mrow = tk.Frame(msec.content, bg=msec.fill)
+        mrow.pack(fill="x")
+        self.mute_choices = [(cat, config.NOTIFY_LABELS.get(cat, cat))
+                             for cat in config.NOTIFY_CATEGORIES]
+        self.mute_var = tk.StringVar(value=self.mute_choices[0][1])
+        self.mute_menu = self._option_menu(mrow, self.mute_var,
+                                           [name for _cat, name in self.mute_choices], 150)
+        self.mute_days = Segmented(mrow, [("7", "7 d"), ("30", "30 d"), ("90", "90 d")],
+                                   "7", bg=msec.fill, height=28, font=theme.font(8, "bold"))
+        self.mute_days.pack(side="left", padx=(8, 0))
+        PillButton(mrow, i18n.t("mute.pause"), command=self._set_mute, height=28,
+                   variant="soft", font=theme.font(8, "bold")).pack(side="left", padx=(8, 0))
+        drow = tk.Frame(msec.content, bg=msec.fill)
+        drow.pack(fill="x", pady=(5, 0))
+        label(drow, i18n.t("mute.or_until"), 8, fg=theme.MUTED, bg=msec.fill).pack(side="left")
+        self.mute_date = tk.Entry(drow, width=11, bd=0, relief="flat", bg=theme.CARD_HI,
+                                  fg=theme.TEXT, insertbackground=theme.ACCENT,
+                                  font=theme.font(8), justify="center")
+        self.mute_date.pack(side="left", padx=(6, 0))
+        self.mute_box = tk.Frame(msec.content, bg=msec.fill)
+        self.mute_box.pack(fill="x", pady=(6, 0))
+        self._render_mutes()
+
+        # ---------------- voice
+        vsec = Section(wrap, i18n.t("settings.voice"), i18n.t("voice.note"), "sound", "#5FD3C4")
+        vsec.pack(fill="x", pady=(0, 12))
+        vcfg = self.app.settings.get("voice", {}) or {}
+        self.voice_toggle = self._toggle_row(
+            vsec, i18n.t("voice.enabled"), vcfg.get("enabled", False), self._set_voice_enabled)
+        self.voice_extreme = self._toggle_row(
+            vsec, i18n.t("voice.extreme"), vcfg.get("extreme_only", False),
+            self._set_voice_extreme)
+        self.voice_rate = self._segment_row(
+            vsec, i18n.t("voice.rate"), [("-2", i18n.t("voice.slow")),
+                                          ("0", i18n.t("voice.normal")),
+                                          ("2", i18n.t("voice.fast"))],
+            str(int(vcfg.get("rate") or 0)), self._set_voice_rate)
+        vname = tk.Frame(vsec.content, bg=vsec.fill)
+        vname.pack(fill="x", pady=(4, 0))
+        label(vname, i18n.t("voice.voice"), 9, fg=theme.TEXT_SOFT,
+              bg=vsec.fill).pack(side="left")
+        self.voice_var = tk.StringVar(value=vcfg.get("name") or i18n.t("voice.default"))
+        self.voice_menu = self._option_menu(vname, self.voice_var,
+                                            [i18n.t("voice.default")], 220)
+        self._voice_names = None
+        threading.Thread(target=self._load_voices, daemon=True).start()
+        self.after(200, self._poll_voices)
+        vrow = tk.Frame(vsec.content, bg=vsec.fill)
+        vrow.pack(fill="x", pady=(6, 0))
+        PillButton(vrow, i18n.t("voice.test"), command=self._test_voice, height=28,
+                   variant="ghost", font=theme.font(8, "bold")).pack(side="left")
+        self.voice_note = label(vrow, "", 8, fg=theme.MUTED, bg=vsec.fill)
+        self.voice_note.pack(side="left", padx=(10, 0))
+
         # ---------------- sounds
         snd = Section(wrap, "Alert sounds", "Your own .mp3, or the emergency tone of your country",
                       "sound", "#FFB35C")
@@ -676,11 +763,19 @@ class SettingsPage(tk.Frame):
                    height=30, variant="ghost", font=theme.font(8, "bold")).pack(side="left")
         PillButton(data_row, i18n.t("settings.import"), command=self._import_settings,
                    height=30, variant="ghost", font=theme.font(8, "bold")).pack(side="left", padx=8)
+        PillButton(data_row, i18n.t("alerts.export_diary"), command=self._export_diary,
+                   height=30, variant="ghost", font=theme.font(8, "bold")).pack(side="left")
         PillButton(data_row, i18n.t("settings.reset"), command=self._reset_app,
                    height=30, variant="danger", font=theme.font(8, "bold")).pack(side="right")
+        license_line = tk.Label(about.content, text=i18n.t("settings.license"),
+                                font=theme.font(7), fg=theme.ACCENT, bg=about.fill,
+                                cursor="hand2", anchor="w")
+        license_line.pack(anchor="w", pady=(8, 0))
+        license_line.bind("<Button-1>", lambda e: webbrowser.open(
+            "https://github.com/MeltdownCore/weather-alert-monitor/blob/main/LICENCE.txt"))
         label(about.content, f"Version {config.VERSION} · built {config.BUILD_DATE} · "
                              f"data folder {config.DATA_DIR}", 7, fg=theme.MUTED_DIM,
-              bg=about.fill).pack(anchor="w", pady=(8, 0))
+              bg=about.fill).pack(anchor="w", pady=(2, 0))
 
         self.refresh_ui()
         self.after(300, self.scroll.bind_children_wheel)
@@ -888,6 +983,254 @@ class SettingsPage(tk.Frame):
         types[category] = bool(value)
         self.app.settings.set("notify_types", types)
         self.app.settings.save()
+
+    # ------------------------------------------------------------ custom rules
+    def _wind_unit_label(self):
+        return {"kmh": "km/h", "mph": "mph", "ms": "m/s", "kn": "kn"}.get(
+            self.app.settings.wind_unit(), "km/h")
+
+    def _rule_entry(self, parent, key, value):
+        var = tk.StringVar(value=self._rule_display(key, value))
+        entry = tk.Entry(parent, textvariable=var, width=7, bd=0, relief="flat",
+                         bg=theme.CARD_HI, fg=theme.TEXT, insertbackground=theme.ACCENT,
+                         font=theme.font(9), justify="center")
+        entry.pack(side="left")
+        entry.bind("<FocusOut>", lambda e: self._save_rule(key, var.get(), entry))
+        entry.bind("<Return>", lambda e: self._save_rule(key, var.get(), entry))
+        return entry
+
+    def _rule_display(self, key, value):
+        try:
+            value = float(value or 0)
+        except (TypeError, ValueError):
+            value = 0.0
+        if key == "wind":
+            unit = self.app.settings.wind_unit()
+            value /= {"kmh": 1.0, "mph": 1.609344, "ms": 3.6, "kn": 1.852}.get(unit, 1.0)
+        elif key in ("heat", "cold") and self.app.settings.temp_unit() == "f":
+            value = value * 9 / 5 + 32
+        return f"{value:.0f}"
+
+    def _save_rule(self, key, text, entry):
+        rules = dict(self.app.settings.get("custom_rules", {}) or {})
+        try:
+            value = float(str(text).strip().replace(",", "."))
+        except ValueError:
+            entry.delete(0, "end")
+            entry.insert(0, self._rule_display(key, rules.get(key, 0)))
+            return
+        if key == "wind":
+            unit = self.app.settings.wind_unit()
+            value *= {"kmh": 1.0, "mph": 1.609344, "ms": 3.6, "kn": 1.852}.get(unit, 1.0)
+        elif key in ("heat", "cold") and self.app.settings.temp_unit() == "f":
+            value = (value - 32) * 5 / 9
+        value = max(-80.0, min(400.0, value))
+        rules[key] = round(value, 1)
+        self.app.settings.set("custom_rules", rules)
+        self.app.settings.save()
+        entry.delete(0, "end")
+        entry.insert(0, self._rule_display(key, rules[key]))
+
+    def _set_rules_enabled(self, value):
+        rules = dict(self.app.settings.get("custom_rules", {}) or {})
+        rules["enabled"] = bool(value)
+        self.app.settings.set("custom_rules", rules)
+        self.app.settings.save()
+
+    # ------------------------------------------------------------ seasonal mute
+    def _option_menu(self, parent, var, values, width=150):
+        menu = tk.OptionMenu(parent, var, *values)
+        menu.configure(bg=theme.CARD_HI, fg=theme.TEXT, activebackground=theme.ACCENT,
+                       activeforeground=theme.ON_ACCENT, highlightthickness=0, bd=0,
+                       font=theme.font(8), width=max(8, width // 9), anchor="w")
+        menu["menu"].configure(bg=theme.CARD, fg=theme.TEXT, activebackground=theme.ACCENT,
+                              activeforeground=theme.ON_ACCENT, bd=0)
+        menu.pack(side="left")
+        return menu
+
+    def _render_mutes(self):
+        for child in self.mute_box.winfo_children():
+            child.destroy()
+        mutes = dict(self.app.settings.get("mutes", {}) or {})
+        today = date.today().isoformat()
+        active = [(cat, until) for cat, until in mutes.items() if str(until) >= today]
+        if not active:
+            label(self.mute_box, i18n.t("mute.none"), 8, fg=theme.MUTED_DIM,
+                  bg=self.mute_fill).pack(anchor="w")
+            return
+        for cat, until in active:
+            row = tk.Frame(self.mute_box, bg=self.mute_fill)
+            row.pack(fill="x", pady=1)
+            name = config.NOTIFY_LABELS.get(cat, cat)
+            label(row, i18n.t("mute.until", name=name, date=until), 8,
+                  fg=theme.TEXT_SOFT, bg=self.mute_fill).pack(side="left")
+            PillButton(row, i18n.t("mute.resume"), command=lambda c=cat: self._resume_mute(c),
+                       height=24, variant="ghost",
+                       font=theme.font(7, "bold")).pack(side="right")
+
+    def _set_mute(self):
+        label_text = self.mute_var.get()
+        cat = next((c for c, name in self.mute_choices if name == label_text), "")
+        if not cat:
+            return
+        raw = self.mute_date.get().strip()
+        if raw:
+            try:
+                chosen = date.fromisoformat(raw)
+            except ValueError:
+                self.status_note.config(text=i18n.t("mute.bad_date"), fg=theme.WARN)
+                return
+            if chosen < date.today():
+                self.status_note.config(text=i18n.t("mute.bad_date"), fg=theme.WARN)
+                return
+            until = chosen.isoformat()
+        else:
+            days = int(self.mute_days.value)
+            until = (date.today() + timedelta(days=max(1, days) - 1)).isoformat()
+        mutes = dict(self.app.settings.get("mutes", {}) or {})
+        mutes[cat] = until
+        self.app.settings.set("mutes", mutes)
+        self.app.settings.save()
+        self.mute_date.delete(0, "end")
+        self._render_mutes()
+
+    def _resume_mute(self, cat):
+        mutes = dict(self.app.settings.get("mutes", {}) or {})
+        mutes.pop(cat, None)
+        self.app.settings.set("mutes", mutes)
+        self.app.settings.save()
+        self._render_mutes()
+
+    # ------------------------------------------------------------ voice
+    def _set_voice_enabled(self, value):
+        rule = dict(self.app.settings.get("voice", {}) or {})
+        rule["enabled"] = bool(value)
+        self.app.settings.set("voice", rule)
+        self.app.settings.save()
+
+    def _set_voice_extreme(self, value):
+        rule = dict(self.app.settings.get("voice", {}) or {})
+        rule["extreme_only"] = bool(value)
+        self.app.settings.set("voice", rule)
+        self.app.settings.save()
+
+    def _set_voice_rate(self, value):
+        rule = dict(self.app.settings.get("voice", {}) or {})
+        rule["rate"] = int(value)
+        self.app.settings.set("voice", rule)
+        self.app.settings.save()
+
+    def _load_voices(self):
+        self._voice_names = voice.list_voices()
+
+    def _poll_voices(self):
+        try:
+            if self._voice_names is None:
+                self.after(200, self._poll_voices)
+                return
+            self._fill_voices(self._voice_names)
+        except tk.TclError:
+            pass
+
+    def _fill_voices(self, names):
+        try:
+            menu = self.voice_menu["menu"]
+            menu.delete(0, "end")
+            values = [i18n.t("voice.default")] + list(names)
+            for name in values:
+                menu.add_command(label=name, command=lambda v=name: self._set_voice_name(v))
+            if self.voice_var.get() not in values:
+                self.voice_var.set(values[0])
+        except tk.TclError:
+            pass
+
+    def _set_voice_name(self, value):
+        rule = dict(self.app.settings.get("voice", {}) or {})
+        rule["name"] = "" if value == i18n.t("voice.default") else value
+        self.app.settings.set("voice", rule)
+        self.app.settings.save()
+        self.voice_var.set(value)
+
+    def _test_voice(self):
+        rule = self.app.settings.get("voice", {}) or {}
+        ok = voice.speak(voice.test_line(), int(rule.get("rate") or 0),
+                         str(rule.get("name") or ""))
+        self.voice_note.config(text=i18n.t("voice.playing") if ok else i18n.t("voice.failed"),
+                               fg=theme.OK if ok else theme.WARN)
+
+    # ------------------------------------------------------------ travel mode
+    def _travel_signature(self):
+        travel = self.app.settings.get("travel", {}) or {}
+        active = self.app.settings.place_key(self.app.settings.place)
+        keys = tuple(self.app.settings.place_key(p) for p in self.app.settings.places)
+        return (travel.get("until"), travel.get("place_key"), active, keys)
+
+    def _render_travel(self):
+        self._travel_sig = self._travel_signature()
+        for child in self.travel_box.winfo_children():
+            child.destroy()
+        travel = self.app.settings.get("travel", {}) or {}
+        if travel.get("until"):
+            row = tk.Frame(self.travel_box, bg=self.places_fill)
+            row.pack(fill="x", pady=2)
+            label(row, i18n.t("travel.active", name=travel.get("name") or "—",
+                              date=travel.get("until")), 8, fg=theme.ACCENT2,
+                  bg=self.places_fill).pack(side="left")
+            PillButton(row, i18n.t("travel.end"), command=self._end_travel, height=26,
+                       variant="ghost", font=theme.font(8, "bold")).pack(side="right")
+            return
+        active = self.app.settings.place_key(self.app.settings.place)
+        others = [p for p in self.app.settings.places
+                  if self.app.settings.place_key(p) != active]
+        if not others:
+            label(self.travel_box, i18n.t("travel.need_place"), 8, fg=theme.MUTED_DIM,
+                  bg=self.places_fill).pack(anchor="w", pady=(2, 0))
+            return
+        row = tk.Frame(self.travel_box, bg=self.places_fill)
+        row.pack(fill="x", pady=2)
+        label(row, i18n.t("travel.title"), 9, "bold", theme.TEXT,
+              bg=self.places_fill).pack(side="left")
+        self._travel_places = others
+        labels = [(p.get("name") or "Place") + (", " + p.get("country") if p.get("country") else "")
+                  for p in others]
+        self.travel_var = tk.StringVar(value=labels[0])
+        self._option_menu(row, self.travel_var, labels, 170)
+        self.travel_days = Segmented(row, [("3", "3 d"), ("7", "7 d"), ("14", "14 d")],
+                                     "7", bg=self.places_fill, height=26,
+                                     font=theme.font(8, "bold"))
+        self.travel_days.pack(side="left", padx=(6, 0))
+        PillButton(row, i18n.t("travel.start"), command=self._start_travel, height=26,
+                   variant="soft", font=theme.font(8, "bold")).pack(side="left", padx=(6, 0))
+
+    def _start_travel(self):
+        labels = [(p.get("name") or "Place") + (", " + p.get("country") if p.get("country") else "")
+                  for p in self._travel_places]
+        try:
+            index = labels.index(self.travel_var.get())
+        except (ValueError, AttributeError):
+            return
+        place = self._travel_places[index]
+        self.app.start_travel(self.app.settings.place_key(place), int(self.travel_days.value))
+        self._render_places()
+        self._render_travel()
+
+    def _end_travel(self):
+        self.app.end_travel()
+        self._render_places()
+        self._render_travel()
+
+    def _export_diary(self):
+        path = filedialog.asksaveasfilename(
+            parent=self, title=i18n.t("alerts.export_diary"), defaultextension=".csv",
+            initialfile="weather-diary.csv",
+            filetypes=[("CSV", "*.csv"), ("All files", "*.*")])
+        if not path:
+            return
+        try:
+            count = diary.export_csv(path)
+            self.status_note.config(text=i18n.t("alerts.diary_saved", count=count), fg=theme.OK)
+        except OSError as exc:
+            self.status_note.config(text=str(exc), fg=theme.EXTREME)
 
     def _time_entry(self, parent, value, on_save):
         var = tk.StringVar(value=str(value))
@@ -1188,6 +1531,8 @@ class SettingsPage(tk.Frame):
         except OSError:
             pass
         clear_history()
+        clear_notification_log()
+        diary.clear()
         shutil.rmtree(config.SOUND_DIR, ignore_errors=True)
         shutil.rmtree(config.CACHE_DIR, ignore_errors=True)
         for folder in (config.SOUND_DIR, config.CACHE_DIR, config.TILE_DIR, config.LOG_DIR):
@@ -1294,6 +1639,8 @@ class SettingsPage(tk.Frame):
         self._update_emergency_note()
         self._update_tone_note()
         self._render_places()
+        if self._travel_signature() != getattr(self, "_travel_sig", None):
+            self._render_travel()
 
     def on_show(self):
         self.refresh_ui()

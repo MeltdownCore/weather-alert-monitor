@@ -3,10 +3,11 @@ from __future__ import annotations
 
 import time
 import tkinter as tk
+from tkinter import filedialog
 
-from .. import i18n, theme, toasts
-from ..store import load_history
-from ..utils import human_time_ago, mix, truncate
+from .. import diary, i18n, theme, toasts
+from ..store import load_history, load_notification_log
+from ..utils import fmt_temp, human_time_ago, mix, truncate
 from . import paint
 from .icons import draw_icon
 from .widgets import (Chip, PillButton, RoundCard, ScrollFrame, Segmented,
@@ -200,6 +201,8 @@ class AlertsPage(tk.Frame):
         if not alerts:
             self._render_empty()
             self._render_history()
+            self._render_notify_log()
+            self._render_diary()
             return
         width = max(400, self.scroll.winfo_width() - 40)
         for alert in alerts:
@@ -211,6 +214,8 @@ class AlertsPage(tk.Frame):
             self.cards.append(holder)
         self.scroll.bind_children_wheel()
         self._render_history()
+        self._render_notify_log()
+        self._render_diary()
 
     def _render_history(self):
         rows = load_history(8)
@@ -251,3 +256,92 @@ class AlertsPage(tk.Frame):
                     f"{self.app.settings.get('refresh_minutes', 5)} minutes.", 9, fg=theme.MUTED_DIM,
               bg=holder.fill, wraplength=700, justify="left").pack(anchor="w", pady=(6, 0))
         self.cards.append(holder)
+
+    def _render_notify_log(self):
+        rows = load_notification_log(8)
+        if not rows:
+            return
+        holder = RoundCard(self.scroll.inner, radius=16, pad=14)
+        holder.pack(fill="x", pady=(2, 10))
+        label(holder.body, i18n.t("alerts.log"), 9, "bold", theme.MUTED,
+              bg=holder.fill).pack(anchor="w")
+        label(holder.body, i18n.t("alerts.log_note"), 8, fg=theme.MUTED_DIM,
+              bg=holder.fill, justify="left", wraplength=720).pack(anchor="w", pady=(2, 6))
+        for row in rows:
+            reason = str(row.get("reason") or "sent")
+            line = tk.Frame(holder.body, bg=holder.fill)
+            line.pack(fill="x", pady=1)
+            label(line, truncate(str(row.get("title") or "Alert"), 58), 9,
+                  fg=theme.TEXT_SOFT, bg=holder.fill).pack(side="left")
+            when = human_time_ago(max(0, time.time() - float(row.get("t") or 0)))
+            color = theme.OK if reason == "sent" else theme.WARN
+            label(line, f"{i18n.t(f'alerts.reason_{reason}')} · {when}", 8, "bold", color,
+                  bg=holder.fill).pack(side="right")
+        self.cards.append(holder)
+
+    def _render_diary(self):
+        place = self.app.settings.place
+        rows = diary.entries(place, 7)
+        records = diary.records(place)
+        holder = RoundCard(self.scroll.inner, radius=16, pad=14)
+        holder.pack(fill="x", pady=(2, 10))
+        head = tk.Frame(holder.body, bg=holder.fill)
+        head.pack(fill="x")
+        label(head, i18n.t("alerts.diary"), 9, "bold", theme.MUTED,
+              bg=holder.fill).pack(side="left")
+        PillButton(head, i18n.t("alerts.export_diary"), command=self._export_diary,
+                   height=26, variant="ghost",
+                   font=theme.font(7, "bold")).pack(side="right")
+        if not rows:
+            label(holder.body, i18n.t("alerts.diary_empty"), 8, fg=theme.MUTED_DIM,
+                  bg=holder.fill).pack(anchor="w", pady=(4, 0))
+            self.cards.append(holder)
+            return
+        parts = []
+        unit = self.app.settings.temp_unit()
+        for key, title in (("hottest", i18n.t("alerts.record_hot")),
+                           ("coldest", i18n.t("alerts.record_cold")),
+                           ("wettest", i18n.t("alerts.record_wet")),
+                           ("windiest", i18n.t("alerts.record_wind"))):
+            rec = records.get(key)
+            if not rec:
+                continue
+            if key in ("hottest", "coldest"):
+                value = f"{fmt_temp(rec['value'], unit, 1)}°"
+            elif key == "wettest":
+                value = f"{rec['value']:.1f} mm"
+            else:
+                value = f"{rec['value']:.0f} km/h"
+            parts.append(f"{title} {value} ({rec['date']})")
+        if parts:
+            label(holder.body, " · ".join(parts), 8, fg=theme.ACCENT2, bg=holder.fill,
+                  justify="left", wraplength=760).pack(anchor="w", pady=(3, 6))
+        for row in rows:
+            line = tk.Frame(holder.body, bg=holder.fill)
+            line.pack(fill="x", pady=1)
+            label(line, str(row.get("date") or "—"), 8, fg=theme.TEXT_SOFT,
+                  bg=holder.fill).pack(side="left")
+            hi = row.get("tmax")
+            lo = row.get("tmin")
+            temps = (f"{fmt_temp(hi, unit)}° / {fmt_temp(lo, unit)}°"
+                     if isinstance(hi, (int, float)) and isinstance(lo, (int, float)) else "—")
+            label(line, temps, 8, fg=theme.MUTED, bg=holder.fill).pack(side="left", padx=(18, 0))
+            rain = row.get("rain")
+            label(line, f"{rain:.1f} mm" if isinstance(rain, (int, float)) else "—", 8,
+                  fg=theme.ACCENT, bg=holder.fill).pack(side="left", padx=(18, 0))
+            label(line, i18n.t("alerts.diary_alerts", count=int(row.get("alerts") or 0)), 8,
+                  fg=theme.MUTED_DIM, bg=holder.fill).pack(side="right")
+        self.cards.append(holder)
+
+    def _export_diary(self):
+        path = filedialog.asksaveasfilename(
+            parent=self, title=i18n.t("alerts.export_diary"), defaultextension=".csv",
+            initialfile="weather-diary.csv", filetypes=[("CSV", "*.csv"), ("All files", "*.*")])
+        if not path:
+            return
+        try:
+            count = diary.export_csv(path)
+            toasts.show_toast("Weather diary saved",
+                              i18n.t("alerts.diary_saved", count=count))
+        except OSError as exc:
+            toasts.show_toast("Weather diary", str(exc))
