@@ -13,6 +13,8 @@ No account. No API key. No payment. No tracking.
 
 ## What is new in 1.3
 
+**1.3.1:** closing the window now asks whether to send the app to the system tray or close it. In the tray the app keeps checking for alerts. Open the window again from the tray icon or by starting the app again.
+
 **1.3.0:** fail-safe notifications with retries, grouped toasts, a repeat cooldown and an alert sound level; official DWD warnings for Germany; sleep and restart catch-up with missed and delayed alerts; SHA-256 checked update downloads (integrity only, the exe is still unsigned); clear missing-data states for air quality; reduced motion and keyboard focus for controls; and smoke-test and automated checks.
 
 **1.2.5:** custom alert rules, radar warning areas, forecast confidence, past-years comparison, an air chart and pollen outlook, a best outdoor window, notification reasons, voice alerts, a weather diary, seasonal mute, and travel mode.
@@ -90,6 +92,8 @@ No account. No API key. No payment. No tracking.
 ### Windows
 
 - Tray icon with Open, Refresh, Mini window, Pause, Snooze, Settings and Quit.
+- Close to the tray: the window close button asks whether to send the app to
+  the system tray or close it. Alerts keep arriving in the tray.
 - Mini window with temperature, condition, place and alert count. Drag it
   anywhere; the position is saved.
 - Toast notifications with action buttons where Windows supports them. An
@@ -146,6 +150,16 @@ More images are in [docs/screenshots](docs/screenshots).
 The tray icon stays in the notification area while the app runs. Right-click it
 for Open, Refresh, Mini window, Pause, Snooze, Settings and Quit. The tooltip
 shows the current temperature and the number of alerts.
+
+When you close the window, the app asks what to do. **Send to tray** hides the
+window and keeps the app checking the weather and sending alerts. **Close app**
+quits the app. **Cancel** or Esc keeps the window open. The mini window hides
+with the main window and returns when the window is restored.
+
+Double-click the tray icon, choose **Open**, or start the app again to show the
+window from the tray. **Quit** in the tray menu closes the app without asking.
+
+![Close dialog](docs/screenshots/close-dialog.png)
 
 Press **Ctrl+M**, use the tray menu, or turn on **Show the mini window** in
 Settings. The mini window stays above other windows. Drag it to move it.

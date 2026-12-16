@@ -3,6 +3,18 @@
 All notable changes to Weather Alert Monitor are listed here.
 The format follows Keep a Changelog, and the version numbers follow Semantic Versioning.
 
+## 1.3.1 - 2026-12-16
+
+### Added
+- **Close to the system tray.** The window close button now asks what to do: **Send to tray** hides the window and keeps the app checking the weather and sending alerts, **Close app** quits completely, and **Cancel** or Esc keeps the window open. In the tray the app keeps watching all places, and the tray icon stays with Open, Refresh, Mini window, Pause, Snooze, Settings and Quit.
+- The tray menu **Quit** closes the app at once without the question.
+- Starting the app again while it is in the tray brings the window back.
+- The mini window hides with the main window and returns when the window is opened again.
+- The close question is translated into English, Spanish, German and French.
+
+### Changed
+- The version is now 1.3.1.
+
 ## 1.3.0 - 2026-12-15
 
 ### Added

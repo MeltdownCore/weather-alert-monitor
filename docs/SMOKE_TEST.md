@@ -1,8 +1,9 @@
 # Manual smoke test checklist
 
 These checks need a real Windows desktop. Run them before a release. The
-automated checks in `tools/check_130_features.py`, `tools/check_130_delivery.py`
-and `tools/check_125_fixes.py` cover the logic without real toasts.
+automated checks in `tools/check_130_features.py`, `tools/check_130_delivery.py`,
+`tools/check_131_close.py` and `tools/check_125_fixes.py` cover the logic without
+real toasts.
 
 ## 1. Notification delivery
 
@@ -54,8 +55,8 @@ and `tools/check_125_fixes.py` cover the logic without real toasts.
 2. Wake the PC.
    - Expected: a refresh starts within a few seconds. New alerts are marked
      **Delayed** in the alerts list and notification log.
-3. Close the app while any alert is active (it may have been notified before),
-   wait until it ends, then start the app again.
+3. Close the app completely (choose **Close app** in the close question) while any
+   alert is active, wait until it ends, then start the app again.
    - Expected: **While you were away** lists the ended alert as **Missed**.
    - If the alert was sent after the wake-up, the notification log and history
      also say **Delayed**.
@@ -128,12 +129,35 @@ and `tools/check_125_fixes.py` cover the logic without real toasts.
 5. Set **Text size** to 150% and repeat the checks at 100% and 125%.
    - Expected: no clipped text or overlapping controls.
 
-## 10. Final checks
+## 10. Close to the system tray
+
+1. Press the window close button (X) or Alt+F4.
+   - Expected: a dialog asks **Close Weather Alert Monitor?** with **Send to tray**,
+     **Close app** and **Cancel**. The app stays open behind it.
+2. Press **Cancel** or Esc.
+   - Expected: the dialog closes and the window stays open.
+3. Open the mini window (Ctrl+M), press the close button and choose **Send to tray**.
+   - Expected: the main window and the mini window disappear, and the tray icon
+     stays in the notification area. The app still checks on schedule and sends
+     alerts. Start a new alert or wait for the next check and confirm the tray
+     tooltip time changes.
+4. Double-click the tray icon, choose **Open**, or start the app again.
+   - Expected: the main window returns, and the mini window returns if it was on.
+5. Press the close button again and choose **Close app**.
+   - Expected: the app exits and the tray icon disappears.
+6. Start the app, hide it to the tray, right-click the tray icon and choose **Quit**.
+   - Expected: the app exits at once without the question.
+7. Change the language in Settings and press the close button.
+   - Expected: the dialog uses the selected language. Press **Send to tray** in
+     each language and check that the buttons do not clip.
+
+## 11. Final checks
 
 - Run `python -m compileall -q weather_monitor` → exit code 0.
 - Run `python tools/check_130_features.py` → 0 failures.
 - Run `python tools/check_130_delivery.py` → 0 failures.
+- Run `python tools/check_131_close.py` → 0 failures.
 - Run `python tools/check_125_fixes.py` → 0 failures.
 - Start the built exe with `dist\WeatherAlertMonitor.exe --selftest` and confirm
-  `selftest.log` says `Weather Alert Monitor 1.3.0 selftest` and `done, 0 UI errors`.
+  `selftest.log` says `Weather Alert Monitor 1.3.1 selftest` and `done, 0 UI errors`.
 - Run `python tools/check_update_install.py` → all checks pass.

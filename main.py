@@ -137,6 +137,8 @@ def main() -> int:
             return 0
     else:
         if not first:
+            # The running app may be hidden in the tray. Bring its window back.
+            commands.queue_command("open")
             return 0
 
     from weather_monitor.app import WeatherApp

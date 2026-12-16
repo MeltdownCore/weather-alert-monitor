@@ -21,7 +21,7 @@ from .ui.anim import Anim
 from .ui.icons import draw_icon, set_window_icon
 from .ui.overlay import AlertToast
 from .ui.scene import Spinner
-from .ui.widgets import Chip, IconButton
+from .ui.widgets import Chip, IconButton, PillButton
 from .utils import clamp, fmt_temp, human_time_ago, mix, short_place, truncate
 
 NAV = (
@@ -34,6 +34,132 @@ NAV = (
     ("changelog", "nav.changelog", "changelog"),
 )
 NAV_KEYS = {item[0] for item in NAV}
+
+
+class CloseDialog(tk.Toplevel):
+    """Ask whether the app should stay in the system tray or quit."""
+
+    def __init__(self, app, on_tray, on_close):
+        super().__init__(app)
+        set_window_icon(self)
+        self.app = app
+        self.on_tray = on_tray
+        self.on_close = on_close
+        self._done = False
+        self.title(i18n.t("close.title"))
+        self.configure(bg=theme.BG)
+        self.resizable(False, False)
+        self.transient(app)
+        self.protocol("WM_DELETE_WINDOW", self._cancel)
+        self.bind("<Escape>", lambda e: self._cancel())
+        self.bind("<Return>", lambda e: self._choose("tray"))
+
+        wrap = tk.Frame(self, bg=theme.BG, padx=22, pady=18)
+        wrap.pack(fill="both", expand=True)
+
+        head = tk.Frame(wrap, bg=theme.BG)
+        head.pack(fill="x")
+        badge = tk.Canvas(head, width=42, height=42, bg=theme.BG, highlightthickness=0, bd=0)
+        badge.pack(side="left", anchor="n")
+        paint.round_rect(badge, 0, 0, 42, 42, 13,
+                         fill=theme.mix(theme.ACCENT, theme.BG, 0.82), outline="")
+        draw_icon(badge, "sun", 21, 21, 23, theme.ACCENT, 2.0)
+        self.title_label = tk.Label(head, text=i18n.t("close.title"),
+                                    font=theme.font(12, "bold"), fg=theme.TEXT,
+                                    bg=theme.BG, anchor="w", justify="left")
+        self.title_label.pack(side="left", padx=(12, 0), anchor="n", pady=(1, 0))
+        self.body_label = tk.Label(wrap, text=i18n.t("close.body"), font=theme.font(9),
+                                   fg=theme.MUTED, bg=theme.BG, justify="left", anchor="w")
+        self.body_label.pack(fill="x", anchor="w", pady=(12, 0))
+
+        note = tk.Frame(wrap, bg=theme.CARD)
+        note.pack(fill="x", pady=(12, 0))
+        note_label = tk.Label(note, text=i18n.t("close.note"), font=theme.font(8),
+                              fg=theme.TEXT_SOFT, bg=theme.CARD, anchor="w",
+                              justify="left")
+        note_label.pack(fill="x", padx=12, pady=8)
+
+        buttons = tk.Frame(wrap, bg=theme.BG)
+        buttons.pack(fill="x", pady=(16, 0))
+        self.tray_btn = PillButton(buttons, i18n.t("close.tray"),
+                                   command=lambda: self._choose("tray"), height=36,
+                                   variant="primary", font=theme.font(9, "bold"))
+        self.tray_btn.pack(side="right")
+        self.close_btn = PillButton(buttons, i18n.t("close.close"),
+                                    command=lambda: self._choose("close"), height=36,
+                                    variant="soft", font=theme.font(9, "bold"))
+        self.close_btn.pack(side="right", padx=(0, 8))
+        self.cancel_btn = PillButton(buttons, i18n.t("common.cancel"), command=self._cancel,
+                                     height=36, variant="ghost", font=theme.font(9))
+        self.cancel_btn.pack(side="left")
+
+        self.update_idletasks()
+        width = max(480, buttons.winfo_reqwidth() + 48)
+        inner = width - 48
+        self.title_label.configure(wraplength=inner - 54)
+        self.body_label.configure(wraplength=inner)
+        note_label.configure(wraplength=inner - 24)
+        self.update_idletasks()
+        height = max(190, wrap.winfo_reqheight())
+        sw, sh = app.winfo_screenwidth(), app.winfo_screenheight()
+        x = app.winfo_rootx() + (app.winfo_width() - width) // 2
+        y = app.winfo_rooty() + (app.winfo_height() - height) // 2
+        x = max(0, min(x, sw - width))
+        y = max(0, min(y, sh - height))
+        self.geometry(f"{width}x{height}+{x}+{y}")
+        self.update_idletasks()
+        self._grab()
+        self._jobs = [self.after(20, self._grab), self.after(60, self._focus_default)]
+
+    def _grab(self):
+        if self._done:
+            return
+        try:
+            self.grab_set()
+        except tk.TclError:
+            pass
+
+    def _focus_default(self):
+        try:
+            self.tray_btn.focus_set()
+        except tk.TclError:
+            pass
+
+    def _choose(self, choice):
+        if self._done:
+            return
+        self._done = True
+        self._release()
+        if choice == "tray":
+            self.app.after(0, self.on_tray)
+        else:
+            self.app.after(10, self.on_close)
+
+    def _cancel(self):
+        if self._done:
+            return
+        self._done = True
+        self._release()
+
+    def _release(self):
+        for job in getattr(self, "_jobs", ()):
+            try:
+                self.after_cancel(job)
+            except (tk.TclError, ValueError):
+                pass
+        self._jobs = []
+        try:
+            self.grab_release()
+        except tk.TclError:
+            pass
+        try:
+            self.destroy()
+        except tk.TclError:
+            pass
+        try:
+            self.app._close_dialog = None
+        except Exception:
+            pass
 
 
 class NavItem(tk.Canvas):
@@ -247,6 +373,8 @@ class WeatherApp(tk.Tk):
         self._start_time = time.time()
         self._tick_job = None
         self._closing = False
+        self._close_dialog = None
+        self._hidden_to_tray = False
         self._last_briefing = ""
         self._update_busy = False
         try:
@@ -270,7 +398,7 @@ class WeatherApp(tk.Tk):
                 self._away_since = last
             self._previous_alerts = state.get("alerts") or []
 
-        self.protocol("WM_DELETE_WINDOW", self.on_close)
+        self.protocol("WM_DELETE_WINDOW", self.request_close)
         self.bind("<F5>", lambda e: self.request_refresh())
         self.bind("<Control-r>", lambda e: self.request_refresh())
         self.bind("<Control-Key-1>", lambda e: self.go_to("dashboard"))
@@ -1530,10 +1658,14 @@ class WeatherApp(tk.Tk):
     def show_main(self):
         try:
             self.deiconify()
+            if self.state() != "normal":
+                self.state("normal")
             self.lift()
             self.focus_force()
         except tk.TclError:
             pass
+        self._hidden_to_tray = False
+        self._maybe_start_mini()
 
     def toggle_mini(self):
         if self.mini is not None:
@@ -1549,8 +1681,14 @@ class WeatherApp(tk.Tk):
 
     def _maybe_start_mini(self):
         mini = self.settings.get("mini", {}) or {}
-        if mini.get("on") and self.mini is None:
-            self.toggle_mini()
+        if not mini.get("on") or self.mini is not None:
+            return
+        try:
+            if self.state() == "withdrawn":
+                return
+        except tk.TclError:
+            return
+        self.toggle_mini()
 
     # ------------------------------------------------------------------ shortcuts
     def _escape(self, _event=None):
@@ -1711,13 +1849,65 @@ class WeatherApp(tk.Tk):
         except Exception:
             pass
 
+    def request_close(self):
+        """The window close button: ask whether to use the tray or quit."""
+        if self._closing:
+            return
+        dialog = self._close_dialog
+        if dialog is not None:
+            try:
+                if dialog.winfo_exists():
+                    dialog.lift()
+                    dialog.focus_force()
+                    return
+            except tk.TclError:
+                pass
+            self._close_dialog = None
+        if self.tray is None or os.name != "nt":
+            self.on_close()
+            return
+        try:
+            if self.state() == "iconic":
+                self.state("normal")
+        except tk.TclError:
+            pass
+        self._close_dialog = CloseDialog(self, self.hide_to_tray, self.on_close)
+
+    def hide_to_tray(self):
+        """Hide the window and keep checking for alerts in the system tray."""
+        if self._closing:
+            return
+        try:
+            self.settings.set("window", {"w": self.winfo_width(), "h": self.winfo_height()})
+            self.settings.save()
+        except Exception:
+            pass
+        if self.mini is not None:
+            try:
+                self.mini.hide()
+            except Exception:
+                self.mini = None
+        self._hidden_to_tray = True
+        try:
+            self.withdraw()
+        except tk.TclError:
+            pass
+
     def on_close(self):
         if self._closing:
             return
         self._closing = True
+        dialog = self._close_dialog
+        if dialog is not None:
+            self._close_dialog = None
+            try:
+                dialog._release()
+            except Exception:
+                pass
         try:
-            self.settings.set("window", {"w": self.winfo_width(), "h": self.winfo_height()})
-            self.settings.save()
+            if not self._hidden_to_tray:
+                self.settings.set("window", {"w": self.winfo_width(), "h": self.winfo_height()})
+                self.settings.save()
         except Exception:
             pass
         if self.mini is not None:
