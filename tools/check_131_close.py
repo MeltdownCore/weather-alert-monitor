@@ -1,4 +1,4 @@
-"""Offline checks for the close-to-tray prompt and tray behaviour (1.3.1).
+"""Offline checks for the close-to-tray prompt, tray behaviour and toast links.
 
 Run with: python tools/check_131_close.py
 """
@@ -7,6 +7,7 @@ from __future__ import annotations
 import json
 import os
 import queue
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -21,8 +22,9 @@ base = Path(tempfile.gettempdir()) / "wam_131_appdata"
 base.mkdir(parents=True, exist_ok=True)
 os.environ["LOCALAPPDATA"] = str(base)
 
-from weather_monitor import config, i18n  # noqa: E402
-from weather_monitor.app import CloseDialog, WeatherApp  # noqa: E402
+from weather_monitor import commands, config, i18n  # noqa: E402
+from weather_monitor.app import WeatherApp  # noqa: E402
+from weather_monitor.ui.close_dialog import CloseDialog  # noqa: E402
 
 failures = []
 
@@ -40,6 +42,7 @@ class FakeTray:
         self.commands = queue.Queue()
         self.tooltip = ""
         self.started = False
+        self.hwnd = 1
 
     def start(self):
         self.started = True
@@ -82,7 +85,7 @@ def finish():
 
 
 def scenario_main():
-    check("version is 1.3.1", config.VERSION == "1.3.1", config.VERSION)
+    check("version is 1.3.2", config.VERSION == "1.3.2", config.VERSION)
     for code in ("en", "es", "de", "fr"):
         i18n.set_language(code)
         missing = [key for key in ("close.title", "close.body", "close.note",
@@ -204,8 +207,16 @@ def scenario_no_tray():
           app._closing and app._close_dialog is None)
 
 
+def scenario_tray_failed():
+    app = make_app("tray_failed")
+    app.tray.hwnd = None
+    app.request_close()
+    check("failed tray: close quits without a dialog",
+          app._closing and app._close_dialog is None)
+
+
 SCENARIOS = {"main": scenario_main, "tray_quit": scenario_tray_quit,
-             "no_tray": scenario_no_tray}
+             "no_tray": scenario_no_tray, "tray_failed": scenario_tray_failed}
 
 
 def run_subprocess_scenario(name):
@@ -224,6 +235,59 @@ def run_subprocess_scenario(name):
     check(f"{name} scenario passes", ok, detail)
 
 
+def check_main_arguments():
+    """Run main.main() with a patched single-instance check and a fake app."""
+    import main as main_module
+    from weather_monitor import app as app_module
+
+    def run_main(argv, first):
+        with patch.object(main_module.toasts, "dpi_aware", lambda: None), \
+             patch.object(main_module.toasts, "set_process_aumid", lambda: None), \
+             patch.object(main_module.commands, "claim_single_instance", return_value=first), \
+             patch.object(sys, "argv", argv):
+            try:
+                return main_module.main()
+            except SystemExit as exc:
+                return exc.code
+
+    # A toast link while the app is running, possibly hidden in the tray.
+    config.COMMAND_FILE.unlink(missing_ok=True)
+    code = run_main(["main.py", "wam://radar"], first=False)
+    check("wam:// link is accepted by the argument parser", code == 0, code)
+    check("wam:// link reaches the running app", commands.take_command() == "radar")
+
+    # A plain second start brings the hidden window back.
+    config.COMMAND_FILE.unlink(missing_ok=True)
+    code = run_main(["main.py"], first=False)
+    check("second start returns cleanly", code == 0, code)
+    check("second start asks the running app to open", commands.take_command() == "open")
+
+    # A toast link on a cold start queues the command and starts the app.
+    seen = {}
+
+    class FakeApp:
+        def __init__(self, settings_path=None, demo=False):
+            seen["created"] = True
+
+        def after(self, ms, callback):
+            seen["after"] = ms
+
+        def go_to(self, page):
+            seen["page"] = page
+
+        def mainloop(self):
+            seen["loop"] = True
+
+    config.COMMAND_FILE.unlink(missing_ok=True)
+    with patch.object(app_module, "WeatherApp", FakeApp):
+        code = run_main(["main.py", "wam://alerts", "--page", "alerts"], first=True)
+    check("wam:// link is accepted on a cold start", code == 0, code)
+    check("cold start queues the wam:// command", commands.take_command() == "alerts")
+    check("cold start opens the app loop",
+          bool(seen.get("created")) and bool(seen.get("loop")), seen)
+    check("--page still schedules the start page", seen.get("after") == 600, seen)
+
+
 if __name__ == "__main__":
     if "--scenario" in sys.argv:
         idx = sys.argv.index("--scenario")
@@ -232,7 +296,8 @@ if __name__ == "__main__":
     scenario_main()
     run_subprocess_scenario("tray_quit")
     run_subprocess_scenario("no_tray")
-    # A second start sends "open" so a hidden app comes back from the tray.
-    main_src = (ROOT / "main.py").read_text(encoding="utf-8")
-    check("second instance asks the running app to open", 'queue_command("open")' in main_src)
+    run_subprocess_scenario("tray_failed")
+    check_main_arguments()
+    for item in Path(tempfile.gettempdir()).glob("wam_131_*"):
+        shutil.rmtree(item, ignore_errors=True)
     finish()

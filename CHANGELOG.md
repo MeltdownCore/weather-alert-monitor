@@ -3,12 +3,24 @@
 All notable changes to Weather Alert Monitor are listed here.
 The format follows Keep a Changelog, and the version numbers follow Semantic Versioning.
 
+## 1.3.2 - 2026-12-16
+
+### Fixed
+- **Toast buttons and links work again.** A toast button or click starts the app with a `wam://` address. The app now accepts that address from the command line, opens the right page, and brings the window back from the system tray. Before, the app stopped with an argument error.
+- Starting the app again with a `wam://` link while it is hidden in the tray now restores the window.
+- The close question now closes the app normally when the system tray icon could not be created.
+- Pending timers are cancelled on quit, so no callback runs after the window is closed.
+
+### Changed
+- The close question lives in `weather_monitor/ui/close_dialog.py` with the other dialogs.
+- The version is now 1.3.2.
+
 ## 1.3.1 - 2026-12-16
 
 ### Added
 - **Close to the system tray.** The window close button now asks what to do: **Send to tray** hides the window and keeps the app checking the weather and sending alerts, **Close app** quits completely, and **Cancel** or Esc keeps the window open. In the tray the app keeps watching all places, and the tray icon stays with Open, Refresh, Mini window, Pause, Snooze, Settings and Quit.
 - The tray menu **Quit** closes the app at once without the question.
-- Starting the app again while it is in the tray brings the window back.
+- Starting the app again while it is in the tray brings the window back (fixed for tray restore by toast links in 1.3.2).
 - The mini window hides with the main window and returns when the window is opened again.
 - The close question is translated into English, Spanish, German and French.
 

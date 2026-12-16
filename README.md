@@ -13,6 +13,8 @@ No account. No API key. No payment. No tracking.
 
 ## What is new in 1.3
 
+**1.3.2:** toast buttons and toast links now bring the app back from the tray and open the right page.
+
 **1.3.1:** closing the window now asks whether to send the app to the system tray or close it. In the tray the app keeps checking for alerts. Open the window again from the tray icon or by starting the app again.
 
 **1.3.0:** fail-safe notifications with retries, grouped toasts, a repeat cooldown and an alert sound level; official DWD warnings for Germany; sleep and restart catch-up with missed and delayed alerts; SHA-256 checked update downloads (integrity only, the exe is still unsigned); clear missing-data states for air quality; reduced motion and keyboard focus for controls; and smoke-test and automated checks.

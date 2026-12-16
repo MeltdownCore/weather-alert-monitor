@@ -115,6 +115,7 @@ def main() -> int:
     parser.add_argument("--page", default="", help="open a specific page on start")
     parser.add_argument("--apply-update", default="", help=argparse.SUPPRESS)
     parser.add_argument("--apply-no-start", action="store_true", help=argparse.SUPPRESS)
+    parser.add_argument("uri", nargs="?", default="", help=argparse.SUPPRESS)
     args = parser.parse_args()
 
     if args.apply_update:
@@ -127,7 +128,8 @@ def main() -> int:
         return run_selftest(args)
 
     # A toast button launches "main.py wam://radar". Send it to the running app.
-    uri = next((a for a in sys.argv[1:] if str(a).lower().startswith("wam:")), "")
+    uri_arg = str(args.uri or "").strip()
+    uri = uri_arg if uri_arg.lower().startswith("wam:") else ""
     first = commands.claim_single_instance()
     if uri:
         kind = commands.parse_uri(uri)

@@ -141,8 +141,10 @@ real toasts.
      stays in the notification area. The app still checks on schedule and sends
      alerts. Start a new alert or wait for the next check and confirm the tray
      tooltip time changes.
-4. Double-click the tray icon, choose **Open**, or start the app again.
+4. Double-click the tray icon, choose **Open**, start the app again, or click a
+   toast or toast button (for example **Open radar**).
    - Expected: the main window returns, and the mini window returns if it was on.
+   - Expected for a toast button: the window returns and the matching page opens.
 5. Press the close button again and choose **Close app**.
    - Expected: the app exits and the tray icon disappears.
 6. Start the app, hide it to the tray, right-click the tray icon and choose **Quit**.
@@ -159,5 +161,5 @@ real toasts.
 - Run `python tools/check_131_close.py` → 0 failures.
 - Run `python tools/check_125_fixes.py` → 0 failures.
 - Start the built exe with `dist\WeatherAlertMonitor.exe --selftest` and confirm
-  `selftest.log` says `Weather Alert Monitor 1.3.1 selftest` and `done, 0 UI errors`.
+  `selftest.log` says `Weather Alert Monitor 1.3.2 selftest` and `done, 0 UI errors`.
 - Run `python tools/check_update_install.py` → all checks pass.
