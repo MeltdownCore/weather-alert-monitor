@@ -292,7 +292,9 @@ finally:
 # ---------------------------------------------------------------- autostart XML
 xml = autostart._task_xml()
 check("autostart task has a logon trigger", "<LogonTrigger>" in xml)
-check("autostart task restarts on failure", "<RestartOnFailure>" in xml and "<RunLevel>LeastPrivilege</RunLevel>" in xml)
+check("autostart task restarts on failure", "<RestartOnFailure>" in xml)
+check("autostart task runs with administrator permissions",
+      "<RunLevel>HighestAvailable</RunLevel>" in xml and "LeastPrivilege" not in xml)
 check("autostart task does not wake the PC", "<WakeToRun>false</WakeToRun>" in xml)
 check("autostart XML escapes special characters",
       autostart._xml_escape('a&b<c>"') == "a&amp;b&lt;c&gt;&quot;")

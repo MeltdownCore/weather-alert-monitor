@@ -13,6 +13,8 @@ No account. No API key. No payment. No tracking.
 
 ## What is new in 1.3
 
+**1.3.3:** Start with Windows now runs the app with administrator permissions after sign-in. Windows asks for approval once when you turn the switch on.
+
 **1.3.2:** toast buttons and toast links now bring the app back from the tray and open the right page.
 
 **1.3.1:** closing the window now asks whether to send the app to the system tray or close it. In the tray the app keeps checking for alerts. Open the window again from the tray icon or by starting the app again.
@@ -105,8 +107,10 @@ No account. No API key. No payment. No tracking.
 - Recent alert history and a notification log.
 - Voice alerts with a voice and speed choice.
 - A weather diary with all-time records and CSV export.
-- Start with Windows through Task Scheduler (restarts after a failure, does
-  not wake the PC), with the classic Run key as a fallback.
+- Start with Windows through Task Scheduler with administrator permissions
+  (highest privileges), so it opens with your other administrator apps. It
+  restarts after a failure and does not wake the PC. Windows asks for approval
+  once when you turn the switch on; it needs an administrator account.
 - Text sizes of 100%, 125% and 150%.
 - High-contrast theme, reduced motion, and keyboard focus on buttons, toggles,
   segmented controls, theme tiles and navigation items.
@@ -165,6 +169,21 @@ window from the tray. **Quit** in the tray menu closes the app without asking.
 
 Press **Ctrl+M**, use the tray menu, or turn on **Show the mini window** in
 Settings. The mini window stays above other windows. Drag it to move it.
+
+## Start with Windows
+
+Turn on **Settings → Windows and app → Start with Windows**. Windows asks for
+administrator approval once. After that, Windows starts Weather Alert Monitor
+with administrator permissions when you sign in, together with your other
+administrator apps. It does not ask again at each sign-in. The task restarts
+the app after a failure and does not wake the PC. An administrator account is
+needed.
+
+If Start with Windows was already on in a version before 1.3.3, the entry
+starts without administrator permissions. Turn the switch off and on again and
+approve the Windows prompt to update it.
+
+Turn the switch off to remove the start task and any older start entry.
 
 ## Your alert sounds
 
@@ -254,7 +273,7 @@ To sign the exe with a certificate, see
 
 Manual desktop checks are in [docs/SMOKE_TEST.md](docs/SMOKE_TEST.md). Automated
 checks run in `.github/workflows/checks.yml`: compile, offline feature checks,
-delivery checks and the earlier regression checks.
+administrator start checks, delivery checks and the earlier regression checks.
 
 ## Where settings are stored
 

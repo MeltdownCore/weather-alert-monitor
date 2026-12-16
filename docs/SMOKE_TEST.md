@@ -2,8 +2,8 @@
 
 These checks need a real Windows desktop. Run them before a release. The
 automated checks in `tools/check_130_features.py`, `tools/check_130_delivery.py`,
-`tools/check_131_close.py` and `tools/check_125_fixes.py` cover the logic without
-real toasts.
+`tools/check_131_close.py`, `tools/check_133_admin_start.py` and
+`tools/check_125_fixes.py` cover the logic without real toasts or UAC prompts.
 
 ## 1. Notification delivery
 
@@ -153,13 +153,48 @@ real toasts.
    - Expected: the dialog uses the selected language. Press **Send to tray** in
      each language and check that the buttons do not clip.
 
-## 11. Final checks
+## 11. Start with Windows as administrator
+
+Use an account in the Windows Administrators group.
+
+1. Open **Settings → Windows and app** and turn on **Start with Windows**.
+   - Expected: Windows asks for administrator approval once. After you approve,
+     the switch stays on and the note says Windows will start the app with
+     administrator permissions after you sign in.
+2. Open **Task Scheduler → Task Scheduler Library → WeatherAlertMonitor →
+   General**.
+   - Expected: **Run with highest privileges** is checked. On **Triggers**, the
+     task starts **At log on** for your account. On **Settings**, the task
+     restarts after a failure and does not wake the PC.
+3. Sign out and sign in again (or restart the PC).
+   - Expected: Weather Alert Monitor starts after sign-in without a Windows
+     approval prompt. In **Task Manager → Details**, add the **Elevated**
+     column: the app shows **Yes**.
+4. Check the old Run key is gone: open `regedit` and look at
+   `HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Run`.
+   - Expected: there is no `WeatherAlertMonitor` value.
+5. Turn **Start with Windows** off. Approve the prompt if Windows shows one.
+   - Expected: the task is removed from Task Scheduler. Sign out and in again:
+     the app does not start by itself.
+6. Turn **Start with Windows** on again and press **No** on the Windows prompt.
+   - Expected: the switch returns to off and the note says administrator
+     approval was cancelled.
+7. If an older version left a start entry, open Settings before you change it.
+   - Expected: the note says the entry runs without administrator permissions.
+     Turn the switch off and on again and approve the prompt to update it.
+8. On a standard (non-administrator) Windows account, turn on **Start with
+   Windows**.
+   - Expected: the switch returns to off and the note says an administrator
+     account is needed.
+
+## 12. Final checks
 
 - Run `python -m compileall -q weather_monitor` → exit code 0.
 - Run `python tools/check_130_features.py` → 0 failures.
 - Run `python tools/check_130_delivery.py` → 0 failures.
 - Run `python tools/check_131_close.py` → 0 failures.
+- Run `python tools/check_133_admin_start.py` → 0 failures.
 - Run `python tools/check_125_fixes.py` → 0 failures.
 - Start the built exe with `dist\WeatherAlertMonitor.exe --selftest` and confirm
-  `selftest.log` says `Weather Alert Monitor 1.3.2 selftest` and `done, 0 UI errors`.
+  `selftest.log` says `Weather Alert Monitor 1.3.3 selftest` and `done, 0 UI errors`.
 - Run `python tools/check_update_install.py` → all checks pass.

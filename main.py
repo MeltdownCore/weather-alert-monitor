@@ -115,8 +115,16 @@ def main() -> int:
     parser.add_argument("--page", default="", help="open a specific page on start")
     parser.add_argument("--apply-update", default="", help=argparse.SUPPRESS)
     parser.add_argument("--apply-no-start", action="store_true", help=argparse.SUPPRESS)
+    parser.add_argument("--autostart-task", choices=("on", "off"), default="",
+                        help=argparse.SUPPRESS)
+    parser.add_argument("--autostart-user", default="", help=argparse.SUPPRESS)
     parser.add_argument("uri", nargs="?", default="", help=argparse.SUPPRESS)
     args = parser.parse_args()
+
+    if args.autostart_task:
+        from weather_monitor import autostart
+        ok = autostart.apply_task_helper(args.autostart_task == "on", args.autostart_user)
+        return 0 if ok else 1
 
     if args.apply_update:
         from weather_monitor import updater

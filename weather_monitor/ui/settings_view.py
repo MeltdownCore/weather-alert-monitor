@@ -401,6 +401,7 @@ class SettingsPage(tk.Frame):
         self._update_asset = None
         self._release_url = ""
         self._installing = False
+        self._autostart_busy = False
 
         head = tk.Frame(self, bg=theme.BG)
         head.grid(row=0, column=0, sticky="nsew")
@@ -759,12 +760,18 @@ class SettingsPage(tk.Frame):
         win = Section(wrap, i18n.t("settings.windows"), "", "settings", "#5FD3C4")
         win.pack(fill="x", pady=(0, 12))
         self.win_section = win
+        autostart_on = autostart.enabled()
         self.autostart_toggle = self._toggle_row(
-            win, i18n.t("settings.autostart"), autostart.enabled(), self._set_autostart)
+            win, i18n.t("settings.autostart"), autostart_on, self._set_autostart)
         self.autostart_note = label(win.content, i18n.t("settings.autostart_note"), 8,
                                     fg=theme.MUTED_DIM, bg=win.fill, wraplength=720,
                                     justify="left")
         self.autostart_note.pack(anchor="w", pady=(0, 2))
+        self.autostart_status = label(win.content, "", 8, fg=theme.WARN, bg=win.fill,
+                                      wraplength=720, justify="left")
+        self.autostart_status.pack(anchor="w", pady=(0, 2))
+        if autostart_on and not autostart.admin_enabled():
+            self.autostart_status.config(text=i18n.t("settings.autostart_legacy"))
         self.mini_toggle = self._toggle_row(
             win, i18n.t("settings.mini"),
             bool((self.app.settings.get("mini", {}) or {}).get("on")), self._set_mini)
@@ -1384,13 +1391,56 @@ class SettingsPage(tk.Frame):
         self.tone_note.config(text=text)
 
     def _set_autostart(self, value):
-        ok = autostart.set_enabled(bool(value))
-        self.app.settings.set("autostart", bool(value) if ok else False)
+        if getattr(self, "_autostart_busy", False):
+            try:
+                self.autostart_toggle.set(autostart.enabled())
+            except tk.TclError:
+                pass
+            return
+        self._autostart_busy = True
+        try:
+            self.autostart_status.config(text=i18n.t("settings.autostart_wait"),
+                                         fg=theme.ACCENT2)
+        except tk.TclError:
+            self._autostart_busy = False
+            return
+        threading.Thread(target=self._autostart_worker, args=(bool(value),),
+                         daemon=True).start()
+
+    def _autostart_worker(self, want):
+        try:
+            result = autostart.apply_enabled(want)
+        except Exception:
+            result = autostart.FAILED
+        try:
+            actual = autostart.enabled()
+            admin = bool(actual and autostart.admin_enabled())
+        except Exception:
+            actual, admin = False, False
+        self._ui(lambda: self._autostart_done(result, actual, admin))
+
+    def _autostart_done(self, result, actual, admin):
+        self._autostart_busy = False
+        self.app.settings.set("autostart", bool(actual))
         self.app.settings.save()
-        if not ok:
-            self.autostart_toggle.set(False)
-            self.status_note.config(text="Windows did not accept the start entry.",
-                                    fg=theme.WARN)
+        if result == autostart.NOT_ADMIN:
+            text, color = i18n.t("settings.autostart_not_admin"), theme.WARN
+        elif result == autostart.CANCELLED:
+            text, color = i18n.t("settings.autostart_cancelled"), theme.WARN
+        elif result != autostart.OK:
+            text, color = i18n.t("settings.autostart_failed"), theme.WARN
+        elif actual:
+            if admin:
+                text, color = i18n.t("settings.autostart_ready"), theme.OK
+            else:
+                text, color = i18n.t("settings.autostart_legacy"), theme.WARN
+        else:
+            text, color = "", theme.MUTED
+        try:
+            self.autostart_toggle.set(bool(actual))
+            self.autostart_status.config(text=text, fg=color)
+        except tk.TclError:
+            pass
 
     def _set_mini(self, value):
         on = bool((self.app.settings.get("mini", {}) or {}).get("on"))
@@ -1594,9 +1644,12 @@ class SettingsPage(tk.Frame):
         if not messagebox.askyesno(i18n.t("settings.reset"), i18n.t("settings.reset_ask"),
                                    parent=self):
             return
+        if not autostart.set_enabled(False):
+            messagebox.showwarning(i18n.t("settings.reset"),
+                                   i18n.t("settings.reset_autostart_failed"), parent=self)
+            return
         app = self.app
         app._closing = True
-        autostart.set_enabled(False)
         try:
             app.settings.path.unlink(missing_ok=True)
         except OSError:

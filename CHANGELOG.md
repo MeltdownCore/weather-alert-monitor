@@ -3,6 +3,17 @@
 All notable changes to Weather Alert Monitor are listed here.
 The format follows Keep a Changelog, and the version numbers follow Semantic Versioning.
 
+## 1.3.3 - 2026-12-16
+
+### Changed
+- **Start with Windows runs as administrator.** The start switch now creates a Task Scheduler logon task with the highest available privileges. After sign-in, Windows starts Weather Alert Monitor with administrator permissions, together with your other administrator apps. Windows asks for administrator approval once when you turn the switch on; it does not ask at each sign-in. This needs a Windows administrator account; a standard account gets a clear message and no start entry.
+- Turning the switch off removes the task and any old Run key entry. New start entries no longer use the Run key fallback.
+- Start entries from versions before 1.3.3 run without administrator permissions. Settings shows a note; turn the switch off and on again and approve the Windows prompt to update the entry.
+- The version is now 1.3.3.
+
+### Added
+- Offline checks for the administrator start task, the one-time approval helper, the Settings messages and the translations.
+
 ## 1.3.2 - 2026-12-16
 
 ### Fixed
