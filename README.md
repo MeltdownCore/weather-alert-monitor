@@ -11,7 +11,9 @@ No account. No API key. No payment. No tracking.
 
 ![Dashboard](docs/screenshots/dashboard.png)
 
-## What is new in 1.2
+## What is new in 1.3
+
+**1.3.0:** fail-safe notifications with retries, grouped toasts, a repeat cooldown and an alert sound level; official DWD warnings for Germany; sleep and restart catch-up with missed and delayed alerts; SHA-256 checked update downloads (integrity only, the exe is still unsigned); clear missing-data states for air quality; reduced motion and keyboard focus for controls; and smoke-test and automated checks.
 
 **1.2.5:** custom alert rules, radar warning areas, forecast confidence, past-years comparison, an air chart and pollen outlook, a best outdoor window, notification reasons, voice alerts, a weather diary, seasonal mute, and travel mode.
 
@@ -40,9 +42,14 @@ No account. No API key. No payment. No tracking.
 ### Alerts
 
 - Official US National Weather Service warnings.
+- Official German DWD warnings for places in Germany.
 - NOAA Storm Prediction Center Day 1 outlooks for severe storms.
 - Environment and Climate Change Canada alerts.
 - Worldwide cyclones, floods, wildfires and tsunamis from GDACS.
+- Retry of failed toasts, grouped toasts for up to 3 new alerts, and a repeat
+  cooldown for small alerts (severe and extreme alerts skip the cooldown).
+- Missed alerts from a sleep or restart, and a "Delayed" label for alerts that
+  arrive after the PC wakes up.
 - Local analysis of the forecast for tornado-class storms, flash floods, high
   wind, extreme heat, extreme cold, heavy snow, ice, fog, rain, dust and UV.
 - Every alert shows its place, source and severity.
@@ -85,14 +92,18 @@ No account. No API key. No payment. No tracking.
 - Tray icon with Open, Refresh, Mini window, Pause, Snooze, Settings and Quit.
 - Mini window with temperature, condition, place and alert count. Drag it
   anywhere; the position is saved.
-- Toast notifications with action buttons where Windows supports them.
+- Toast notifications with action buttons where Windows supports them. An
+  alert is marked sent only after Windows accepts the toast.
+- A sound level choice: all alerts, severe and extreme (default), or extreme only.
 - Daily briefing at a time you choose.
 - Recent alert history and a notification log.
 - Voice alerts with a voice and speed choice.
 - A weather diary with all-time records and CSV export.
-- Start with Windows (optional).
+- Start with Windows through Task Scheduler (restarts after a failure, does
+  not wake the PC), with the classic Run key as a fallback.
 - Text sizes of 100%, 125% and 150%.
-- High-contrast theme.
+- High-contrast theme, reduced motion, and keyboard focus on buttons, toggles,
+  segmented controls, theme tiles and navigation items.
 
 ### Look and feel
 
@@ -161,7 +172,12 @@ secondary labels and weather feed text stay in English or in the provider's
 language.
 
 Settings → Data and privacy has text sizes of 100%, 125% and 150%. The High
-contrast theme is in the theme list.
+contrast theme is in the theme list. Settings → Appearance has a **Motion**
+switch: **Reduced** turns off page slides, overlay slides and radar autoplay.
+
+Use **Tab** to move through buttons, toggles, segmented controls, theme tiles
+and the side navigation. Press **Return** or **Space** to use the focused
+control. Segmented controls also accept the Left and Right arrow keys.
 
 ## Data sources (all free)
 
@@ -175,6 +191,7 @@ contrast theme is in the theme list.
 | US warnings | [NWS / weather.gov](https://www.weather.gov/documentation/services-web-api) | Free, no key |
 | US severe-storm outlooks | [NOAA Storm Prediction Center](https://www.spc.noaa.gov/products/outlook/) | Public domain |
 | Canada alerts | [Environment and Climate Change Canada](https://api.weather.gc.ca/) | Free, no key |
+| Germany warnings | [Deutscher Wetterdienst (DWD) WFS](https://maps.dwd.de/geoserver/dwd/ows) | Public domain, no key |
 | Global disasters | [GDACS](https://www.gdacs.org/) | Free, no key |
 | Automatic location | [ipapi.co](https://ipapi.co/) | Free tier |
 
@@ -211,8 +228,17 @@ python tools/make_icon.py
 python -m PyInstaller --noconfirm --clean WeatherAlertMonitor.spec
 ```
 
-The result is `dist/WeatherAlertMonitor.exe` (single file, no console window).
-To sign it with a certificate, see [Code signing](#code-signing).
+The result is `dist/WeatherAlertMonitor.exe` (single file, no console window) and
+`dist/SHA256SUMS.txt` with its SHA-256 hash. Attach both files to a release; the
+in-app updater needs both. The build trims unused Tcl/Tk data and Pillow plugins.
+It also downloads UPX 5.3.1 and checks its SHA-256 to compress the bundled
+libraries. Without network access, the build still works but the exe is larger.
+To sign the exe with a certificate, see
+[Code signing](#code-signing).
+
+Manual desktop checks are in [docs/SMOKE_TEST.md](docs/SMOKE_TEST.md). Automated
+checks run in `.github/workflows/checks.yml`: compile, offline feature checks,
+delivery checks and the earlier regression checks.
 
 ## Where settings are stored
 
@@ -224,6 +250,8 @@ To sign it with a certificate, see [Code signing](#code-signing).
 - `logs\` – reserved for diagnostics
 - `weather_diary.json` – one row per day for the weather diary
 - `notification_log.json` – the latest notification reason for each alert
+- `alert_state.json` – the last check time and active alerts, for sleep and restart catch-up
+- `cache\air.json` – the last good air quality reading (kept up to 24 hours when a fresh reading is not available)
 
 Use **Settings → Data and privacy** to export your settings, import them on
 another PC, or reset the app.
@@ -233,8 +261,9 @@ another PC, or reset the app.
 - Radar coverage depends on the radar network near you. Outside radar coverage
   the map still works.
 - Official government alerts are used where a free feed exists (US NWS, US SPC,
-  Canada ECCC, GDACS). Everywhere else the app derives warnings from the
-  forecast and marks them as **Forecast analysis**.
+  Canada ECCC, Germany DWD, GDACS). Everywhere else the app derives warnings from the
+  forecast and marks them as **Forecast analysis**. The alerts page says which
+  official service covers the current country.
 - A tornado cannot be detected from a forecast. Tornado warnings come from the
   official NWS feed and use your tornado sound when one is active.
 - Pollen data is only available in Europe. Marine data is only available near
@@ -246,14 +275,24 @@ another PC, or reset the app.
 - The weather diary stores forecast values, not measured station observations.
 - The app checks GitHub for a new release about once a day. You can turn this off
   in Settings. When a newer release exists, Settings shows **Download and
-  install**. The app downloads the exe, checks its version, closes, replaces the
-  old file and starts the new version. Your settings stay.
+  install**. The app downloads the exe and the release `SHA256SUMS.txt` file,
+  checks the file size, Windows version and SHA-256, closes, replaces the old
+  file and starts the new version. Your settings stay. If the release has no
+  checksum file or the checksum does not match, the update does not install.
+- A long sleep or a restart can delay a check. The app refreshes at once after
+  a gap of more than 90 seconds, marks new alerts as delayed, and lists alerts
+  that ended while the app was not running under "While you were away".
+- Air quality data can be missing for a short time. The app shows "No data" or
+  the last good reading with its age. A stale reading never creates a health alert.
+- The update checksum protects against a changed download. It does not replace a
+  code-signing certificate.
 
 ## Code signing
 
 The exe is not signed. A code-signing certificate proves who made the file, and
 Windows SmartScreen uses it to reduce warnings. A certificate is not part of this
-repository.
+repository. The updater verifies the published SHA-256 hash of the download, so a
+changed or incomplete file is rejected before install.
 
 To sign a build on a PC that has a certificate:
 

@@ -8,6 +8,7 @@ stay.
 """
 from __future__ import annotations
 
+import hashlib
 import os
 import re
 import shutil
@@ -89,6 +90,54 @@ def pick_installer(release: dict) -> dict | None:
         if name.endswith(".exe") and "weather" in name:
             return item
     return None
+
+
+def pick_checksum(release: dict) -> dict | None:
+    """Pick the published SHA-256 list from a release."""
+    for item in release.get("assets") or []:
+        name = str(item.get("name") or "").lower()
+        if name in ("sha256sums.txt", "sha256sums", "checksums.txt"):
+            return item
+    return None
+
+
+def parse_checksums(text: str) -> dict[str, str]:
+    """Parse lines like '<sha256>  WeatherAlertMonitor.exe'."""
+    out: dict[str, str] = {}
+    for line in str(text or "").splitlines():
+        line = line.strip()
+        if not line or line.startswith("#"):
+            continue
+        parts = line.replace(" *", "  ").split()
+        if len(parts) < 2:
+            continue
+        digest, name = parts[0].lower(), " ".join(parts[1:]).lstrip("./")
+        if re.fullmatch(r"[0-9a-f]{64}", digest):
+            out[name.lower()] = digest
+    return out
+
+
+def fetch_checksum(release: dict, filename: str = "WeatherAlertMonitor.exe") -> str:
+    """Download and read the published SHA-256 for the installer."""
+    asset = pick_checksum(release or {})
+    if asset is None:
+        raise UpdateError("this release has no SHA256SUMS.txt file")
+    dest = UPDATE_DIR / "SHA256SUMS.txt"
+    try:
+        path = download_asset(asset, dest)
+        values = parse_checksums(path.read_text(encoding="utf-8", errors="replace"))
+    except (OSError, UpdateError) as exc:
+        raise UpdateError(f"could not read the release checksum: {exc}") from exc
+    finally:
+        try:
+            dest.unlink(missing_ok=True)
+        except OSError:
+            pass
+    wanted = str(filename or "WeatherAlertMonitor.exe").lower()
+    for name, digest in values.items():
+        if name == wanted:
+            return digest
+    raise UpdateError("the release checksum has no entry for WeatherAlertMonitor.exe")
 
 
 def _trusted_asset_url(url: str) -> bool:
@@ -200,8 +249,17 @@ def file_version(path: str | Path) -> str:
         return ""
 
 
-def verify_exe(path: Path, version: str, expected_size: int = 0) -> tuple[bool, str]:
-    """Check the file is a Windows program with the version the release names."""
+def file_sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with Path(path).open("rb") as fh:
+        for block in iter(lambda: fh.read(_CHUNK), b""):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def verify_exe(path: Path, version: str, expected_size: int = 0,
+               expected_sha256: str = "") -> tuple[bool, str]:
+    """Check the file, version, size and (when given) the published SHA-256."""
     path = Path(path)
     try:
         size = path.stat().st_size
@@ -222,6 +280,13 @@ def verify_exe(path: Path, version: str, expected_size: int = 0) -> tuple[bool, 
         return False, "the file has no version information"
     if parse_version(found)[:3] != parse_version(version)[:3]:
         return False, f"the file is version {found}"
+    if expected_sha256:
+        try:
+            actual = file_sha256(path)
+        except OSError as exc:
+            return False, str(exc)
+        if actual.lower() != str(expected_sha256).strip().lower():
+            return False, "the file checksum does not match the release"
     return True, found
 
 
@@ -362,7 +427,8 @@ def cleanup_update_dir(folder: Path | None = None) -> None:
     """Remove old downloads. The copy that is running now is left alone."""
     folder = Path(folder or UPDATE_DIR)
     try:
-        files = list(folder.glob("*.exe")) + list(folder.glob("*.part"))
+        files = (list(folder.glob("*.exe")) + list(folder.glob("*.part"))
+                 + list(folder.glob("SHA256SUMS*")))
     except OSError:
         return
     running = Path(sys.executable).resolve() if config.is_frozen() else None

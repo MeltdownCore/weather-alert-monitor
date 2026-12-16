@@ -7,7 +7,7 @@ from pathlib import Path
 
 APP_NAME = "Weather Alert Monitor"
 APP_SLUG = "WeatherAlertMonitor"
-VERSION = "1.2.5"
+VERSION = "1.3.0"
 BUILD_DATE = "2026-12-15"
 
 # Public GitHub repository. The updater reads the latest release from here.
@@ -49,6 +49,8 @@ WEATHER_CACHE = CACHE_DIR / "weather.json"
 ALERT_LOG = DATA_DIR / "alert_history.json"
 DIARY_FILE = DATA_DIR / "weather_diary.json"
 NOTIFY_LOG = DATA_DIR / "notification_log.json"
+ALERT_STATE = DATA_DIR / "alert_state.json"
+AIR_CACHE = CACHE_DIR / "air.json"
 COMMAND_FILE = DATA_DIR / "command.json"
 
 for _d in (CACHE_DIR, TILE_DIR, SOUND_DIR, LOG_DIR):
@@ -118,6 +120,7 @@ DEFAULT_SETTINGS = {
                       "text": "#E9EDF5", "muted": "#8A93A3", "corner": 0.0},
     "language": "en",
     "text_scale": 1.0,
+    "reduce_motion": False,
     "notifications": True,
     "emergency_tone": True,
     # Empty means "use the country of the place". A code, for example "JP",
@@ -126,6 +129,12 @@ DEFAULT_SETTINGS = {
     "notify_official": True,
     "notify_derived": True,
     "notify_min_severity": "minor",
+    "notify_cooldown_minutes": 30,
+    "sound_min_severity": "severe",
+    # Category cooldown timestamps, keyed by place and alert category.
+    "alert_cooldowns": {},
+    # Last known UTC offsets, so travel dates work before new weather loads.
+    "place_utc_offsets": {},
     "notify_types": {key: True for key in NOTIFY_CATEGORIES},
     # Per-type pause until a date, for example pollen until the end of the season.
     "mutes": {},
@@ -156,7 +165,7 @@ SOURCE_LINES = (
     "Forecast & current conditions: Open-Meteo (open-meteo.com)",
     "Radar imagery: RainViewer (rainviewer.com)",
     "Map tiles: NASA GIBS (public domain)",
-    "Official alerts: US NWS, US SPC, Environment Canada",
+    "Official alerts: US NWS, US SPC, Environment Canada, DWD (Germany)",
     "Global disasters: GDACS (gdacs.org)",
     "Air, pollen and marine: Open-Meteo (open-meteo.com)",
 )

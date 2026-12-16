@@ -59,6 +59,12 @@ def run_selftest(args) -> int:
     app = WeatherApp(settings_path=settings_path, demo=True)
     _apply_icon(app)
     errors = []
+    from PIL import Image as PILImage
+    PILImage.init()
+    formats = PILImage.registered_extensions()
+    missing = [ext for ext in (".png", ".jpg", ".jpeg") if ext not in formats]
+    if missing:
+        errors.append([f"Pillow image formats are missing: {', '.join(missing)}\n"])
     app.report_callback_exception = lambda *exc: errors.append(traceback.format_exception(*exc))
 
     pages = ["dashboard", "radar", "forecast", "health", "alerts", "settings", "changelog"]

@@ -3,6 +3,35 @@
 All notable changes to Weather Alert Monitor are listed here.
 The format follows Keep a Changelog, and the version numbers follow Semantic Versioning.
 
+## 1.3.0 - 2026-12-15
+
+### Added
+- **Fail-safe notifications.** An alert is marked as sent only after Windows accepts the toast. Failed toasts are retried after 30 seconds and 2 minutes, then held for 15 minutes. The alert stays unread and the notification log shows the Windows error. The in-app banner is shown as a fallback. Up to 3 fresh alerts go out as one grouped toast with a short "What to do" line.
+- **Official German warnings (DWD).** Places in Germany now get official DWD warnings through the free public WFS service, with the warning area checked against the place coordinates. The feed registry is ready for more countries.
+- **Sleep and restart catch-up.** The app saves its last check and active alerts. After a long sleep or a restart it refreshes at once, marks new alerts as delayed, and lists alerts that ended while the app was not running under "While you were away".
+- **Checked update downloads.** The updater now requires the published `SHA256SUMS.txt` release file and checks the SHA-256 of the downloaded exe before it installs it. The build writes `dist/SHA256SUMS.txt`. The exe is still unsigned; see Notes.
+- **Alert noise controls.** A repeat cooldown (30 minutes by default) holds small alerts of the same type and place after one was sent. Severe and extreme alerts always pass. Alert sounds have a level: all, severe and extreme (default), or extreme only.
+- **Clear missing-data states.** An air quality outage that returns zeros is shown as "No data", or as the last good reading from the cache with its age (up to 24 hours). The air chart no longer draws a flat zero line, and stale air data cannot create a health alert.
+- **Reduced motion and keyboard focus.** Settings has a Motion switch. Buttons, toggles, segmented controls, theme tiles, place results and navigation items can be reached with Tab and used with Return or Space.
+- **Automated checks and a manual smoke test.** Offline checks for the new features and focused checks for notification delivery, retries, missed alerts and delayed alerts. `docs/SMOKE_TEST.md` lists the checks that need a real Windows desktop.
+
+### Changed
+- The exe is smaller: the build drops unused Tcl/Tk encodings, time zone tables, test packages and image format plugins, and compresses the bundled libraries with UPX when it is available. The 1.3.0 exe is about 9.67 MB (9.2 MiB) instead of 13.2 MB (12.6 MiB).
+- The app remembers the UTC offset of each place, so travel mode and satellite dates are correct before new weather loads. The IANA time zone is used when Windows has time zone data.
+- The mini window, tray tooltip and Settings show the last check time.
+- The weekly offline test workflow runs the compile check and the new checks on Windows.
+- The version is now 1.3.0.
+
+### Fixed
+- A Windows toast rejected by Focus Assist or a policy no longer hides the alert for good.
+- The alerts page says which official warning service covers the current country, and warns when the DWD feed cannot be reached.
+- The alerts page shows the sent, pending, cooldown, failed, delayed and missed states in plain language.
+- Alerts sent after the PC wakes up are labelled "Delayed".
+
+### Notes
+- The exe is still unsigned because no code-signing certificate is available. SHA-256 verification detects a changed download, but it does not prove who built the file. See README for the signing steps and the SignPath Foundation option.
+- Existing releases before 1.3.0 do not have `SHA256SUMS.txt`. The 1.2.5 updater does not check it; updates released after 1.3.0 must include it.
+
 ## 1.2.5 - 2026-12-15
 
 ### Added

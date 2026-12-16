@@ -1,0 +1,26 @@
+name: checks
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install Pillow
+        run: python -m pip install --quiet pillow
+      - name: Compile
+        run: python -m compileall -q weather_monitor tools/check_130_features.py tools/check_130_delivery.py
+      - name: Offline feature checks
+        run: python tools/check_130_features.py
+      - name: Delivery, missed and delayed alert checks
+        run: python tools/check_130_delivery.py
+      - name: 1.2.5 regression checks
+        run: python tools/check_125_fixes.py

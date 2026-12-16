@@ -45,7 +45,7 @@ settings_path.write_text(json.dumps({
         {"name": "Berlin", "admin1": "Berlin", "country": "Germany",
          "country_code": "DE", "lat": 52.52, "lon": 13.405, "timezone": "Europe/Berlin"},
         {"name": "Paris", "admin1": "Ile-de-France", "country": "France",
-         "country_code": "FR", "lat": 48.8566, "lon": 2.3522, "timezone": "Europe/Paris"},
+         "country_code": "FR", "lat": 48.8566, "lon": 2.3522, "timezone": ""},
     ],
     "units": {"temp": "c", "wind": "kmh", "pressure": "hpa"},
     "voice": {"enabled": True, "extreme_only": True, "rate": 0},
@@ -122,16 +122,22 @@ app.settings.set("mutes", {})
 app.settings.set("quiet_hours", {"enabled": False, "start": "22:00", "end": "07:00",
                                  "allow_extreme": True})
 app.settings.set("snooze_until", 0)
+app.settings.set("alert_cooldowns", {})
 app.alerts = [
     Alert(id=f"fix{i}", title=f"Fix alert {i}", category="wind", severity="moderate",
           derived=True, place="Berlin")
     for i in range(4)
 ]
-with patch("weather_monitor.app.toasts.show_toast", return_value=True), \
+with patch("weather_monitor.app.toasts.show_alert_toast", return_value=(True, "WAM-TOAST-OK")), \
      patch("weather_monitor.app.toasts.flash_window", return_value=True), \
      patch.object(app, "play_alert_sound", return_value=None):
     app._handle_notifications()
-    time.sleep(0.3)
+    for _ in range(60):
+        app.update()
+        if not app._pending_toasts:
+            break
+        time.sleep(0.05)
+    app.update()
 rows = load_notification_log(10)
 by_id = {row.get("id"): row.get("reason") for row in rows}
 check("notification log has four alerts",

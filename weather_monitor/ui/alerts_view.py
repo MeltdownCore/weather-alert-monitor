@@ -40,6 +40,8 @@ class AlertCard(tk.Frame):
         meta = f"{theme.SEVERITY_LABEL.get(alert.severity, '')} · {alert.source}"
         if alert.onset:
             meta += f" · {alert.onset.replace('T', ' ')[:16]}"
+        if alert.extra.get("delayed"):
+            meta += " · " + i18n.t("alerts.delayed")
         tk.Label(text, text=meta, font=theme.font(8), fg=theme.MUTED, bg=bg,
                  anchor="w").pack(anchor="w", pady=(2, 0))
         Chip(self.top, theme.SEVERITY_LABEL.get(alert.severity, "Alert").upper(),
@@ -118,11 +120,15 @@ class AlertsPage(tk.Frame):
         self.count_chip = Chip(head, "0 alerts", theme.MUTED, bg=theme.BG)
         self.count_chip.pack(side="left", padx=10)
         self.test_btn = PillButton(head, i18n.t("alerts.test"), command=self._test_toast,
-                                   variant="ghost", icon="bell", height=34, font=theme.font(9, "bold"))
+                                   variant="ghost", icon="bell", height=34, font=theme.font(8, "bold"))
         self.test_btn.pack(side="right")
+        self.coverage_label = label(self, "", 8, fg=theme.MUTED, bg=theme.BG,
+                                    justify="left", wraplength=900)
+        self.coverage_label.grid(row=0, column=0, sticky="w", pady=(42, 0))
+        self.grid_rowconfigure(0, minsize=64)
 
         controls = RoundCard(self, radius=16, pad=12)
-        controls.grid(row=1, column=0, sticky="ew", pady=(0, 10))
+        controls.grid(row=1, column=0, sticky="ew", pady=(30, 10))
         row = tk.Frame(controls.body, bg=controls.fill)
         row.pack(fill="x")
         label(row, i18n.t("alerts.notifications"), 9, "bold", theme.TEXT,
@@ -146,6 +152,25 @@ class AlertsPage(tk.Frame):
         self.scroll = ScrollFrame(self, bg=theme.BG)
         self.scroll.grid(row=2, column=0, sticky="nsew")
         self.empty = None
+
+    def _update_coverage(self):
+        cov = getattr(self.app, "official_coverage", None) or {}
+        feeds = cov.get("feeds") or []
+        ids = cov.get("feed_ids") or []
+        if feeds:
+            parts = []
+            for idx, feed in enumerate(feeds):
+                key = ("official." + str(ids[idx]).lower()) if idx < len(ids) else ""
+                label_text = i18n.t(key) if key else feed
+                parts.append(feed if not label_text or label_text == key else label_text)
+            text = i18n.t("alerts.coverage_official", feeds=" · ".join(parts))
+            if cov.get("error"):
+                text += " · " + i18n.t("alerts.coverage_unavailable")
+                self.coverage_label.config(text=text, fg=theme.WARN)
+            else:
+                self.coverage_label.config(text=text, fg=theme.MUTED)
+        else:
+            self.coverage_label.config(text=i18n.t("alerts.coverage_none"), fg=theme.MUTED_DIM)
 
     # ------------------------------------------------------------------
     def _set_notify(self, value):
@@ -189,6 +214,7 @@ class AlertsPage(tk.Frame):
         self.cards = []
         for child in self.scroll.inner.winfo_children():
             child.destroy()
+        self._update_coverage()
         alerts = list(self.app.alerts)
         if self.filter == "severe":
             alerts = [a for a in alerts if a.rank >= 2]
@@ -198,6 +224,7 @@ class AlertsPage(tk.Frame):
             alerts = [a for a in alerts if a.derived]
         self.count_chip.set(f"{len(alerts)} alert{'s' if len(alerts) != 1 else ''}",
                             theme.EXTREME if alerts else theme.OK)
+        self._render_missed()
         if not alerts:
             self._render_empty()
             self._render_history()
@@ -217,6 +244,30 @@ class AlertsPage(tk.Frame):
         self._render_notify_log()
         self._render_diary()
 
+    def _render_missed(self):
+        cutoff = time.time() - 7 * 86400
+        rows = [r for r in load_history(200)
+                if r.get("missed") and float(r.get("t") or 0) >= cutoff]
+        if not rows:
+            return
+        holder = RoundCard(self.scroll.inner, radius=16, pad=14)
+        holder.pack(fill="x", pady=(0, 10))
+        label(holder.body, i18n.t("alerts.missed_title"), 9, "bold", theme.WARN,
+              bg=holder.fill).pack(anchor="w")
+        label(holder.body, i18n.t("alerts.missed_note"), 8, fg=theme.MUTED,
+              bg=holder.fill).pack(anchor="w", pady=(2, 4))
+        for row in reversed(rows[-6:]):
+            line = tk.Frame(holder.body, bg=holder.fill)
+            line.pack(fill="x", pady=1)
+            title = truncate(str(row.get("title") or "Alert"), 58)
+            where = row.get("place") or row.get("source") or ""
+            label(line, f"{title} · {where}" if where else title, 9, fg=theme.TEXT_SOFT,
+                  bg=holder.fill).pack(side="left")
+            label(line, i18n.t("alerts.missed_badge"), 8, "bold", theme.WARN,
+                  bg=holder.fill).pack(side="right")
+        self.cards.append(holder)
+        self.scroll.bind_children_wheel()
+
     def _render_history(self):
         rows = load_history(8)
         if not rows:
@@ -234,7 +285,12 @@ class AlertsPage(tk.Frame):
                   theme.TEXT_SOFT, bg=holder.fill).pack(anchor="w")
             when = human_time_ago(max(0, time.time() - float(row.get("t") or 0)))
             where = row.get("place") or row.get("source") or ""
-            label(left, f"{where} · {when}", 8, fg=theme.MUTED, bg=holder.fill).pack(anchor="w")
+            extra = ""
+            if row.get("delayed"):
+                extra = " · " + i18n.t("alerts.delayed")
+            elif row.get("missed"):
+                extra = " · " + i18n.t("alerts.missed_badge")
+            label(left, f"{where} · {when}{extra}", 8, fg=theme.MUTED, bg=holder.fill).pack(anchor="w")
             color = theme.SEVERITY_COLOR.get(str(row.get("severity")), theme.ACCENT)
             tk.Label(line, text=theme.SEVERITY_LABEL.get(str(row.get("severity")), ""),
                      font=theme.font(8, "bold"), fg=color, bg=holder.fill).pack(side="right")
@@ -275,8 +331,15 @@ class AlertsPage(tk.Frame):
                   fg=theme.TEXT_SOFT, bg=holder.fill).pack(side="left")
             when = human_time_ago(max(0, time.time() - float(row.get("t") or 0)))
             color = theme.OK if reason == "sent" else theme.WARN
-            label(line, f"{i18n.t(f'alerts.reason_{reason}')} · {when}", 8, "bold", color,
+            reason_text = i18n.t(f"alerts.reason_{reason}")
+            if row.get("delayed"):
+                reason_text += " · " + i18n.t("alerts.delayed")
+            label(line, f"{reason_text} · {when}", 8, "bold", color,
                   bg=holder.fill).pack(side="right")
+            if reason == "failed" and row.get("error"):
+                label(holder.body, i18n.t("alerts.failed_detail", error=str(row.get("error"))[:120]),
+                      8, fg=theme.EXTREME, bg=holder.fill,
+                      wraplength=700, justify="left").pack(anchor="w", padx=(0, 0))
         self.cards.append(holder)
 
     def _render_diary(self):

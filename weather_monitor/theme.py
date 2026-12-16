@@ -92,6 +92,17 @@ ON_ACCENT = "#FFFFFF"
 CORNER = 0.0
 ACTIVE_THEME = "graphite"
 IS_LIGHT = False
+_REDUCE_MOTION = False
+
+
+def set_reduce_motion(value: bool) -> bool:
+    global _REDUCE_MOTION
+    _REDUCE_MOTION = bool(value)
+    return _REDUCE_MOTION
+
+
+def reduce_motion() -> bool:
+    return _REDUCE_MOTION
 
 SEVERITY_ORDER = ["minor", "moderate", "severe", "extreme"]
 SEVERITY_RANK = {s: i for i, s in enumerate(SEVERITY_ORDER)}

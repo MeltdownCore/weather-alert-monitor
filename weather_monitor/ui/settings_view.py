@@ -42,10 +42,13 @@ class Section(RoundCard):
 class ResultRow(tk.Frame):
     def __init__(self, master, place, command, bg=None):
         bg = bg or theme.CARD
-        super().__init__(master, bg=bg)
+        super().__init__(master, bg=bg, takefocus=1, highlightthickness=1,
+                         highlightbackground=bg, highlightcolor=theme.ACCENT)
         self.place = place
         self.command = command
         self.configure(cursor="hand2")
+        self.bind("<Return>", lambda e: self._pick())
+        self.bind("<space>", lambda e: self._pick())
         inner = tk.Frame(self, bg=bg)
         inner.pack(fill="x", padx=10, pady=6)
         pin = tk.Canvas(inner, width=16, height=16, bg=bg, highlightthickness=0, bd=0)
@@ -58,13 +61,21 @@ class ResultRow(tk.Frame):
                  anchor="w").pack(anchor="w")
         tk.Label(text, text=detail or "—", font=theme.font(8), fg=theme.MUTED, bg=bg,
                  anchor="w").pack(anchor="w")
-        self.bind("<Button-1>", lambda e: command(place))
+        self.bind("<Button-1>", lambda e: self._pick())
         for child in self.winfo_children():
             child.bind("<Button-1>", lambda e: command(place))
             for sub in child.winfo_children():
                 sub.bind("<Button-1>", lambda e: command(place))
         self.bind("<Enter>", lambda e: self.configure(bg=theme.CARD_HI))
         self.bind("<Leave>", lambda e: self.configure(bg=bg))
+
+    def _pick(self):
+        try:
+            self.focus_set()
+        except tk.TclError:
+            pass
+        self.command(self.place)
+        return "break"
 
 
 class SoundRow(tk.Frame):
@@ -139,15 +150,26 @@ class ThemeTile(tk.Canvas):
 
     def __init__(self, master, key, title, on_pick, selected=False, bg=None):
         bg = bg or theme.CARD
-        super().__init__(master, width=self.W, height=self.H, bg=bg, highlightthickness=0,
-                         bd=0, cursor="hand2")
+        super().__init__(master, width=self.W, height=self.H, bg=bg, highlightthickness=1,
+                         highlightbackground=bg, highlightcolor=theme.ACCENT,
+                         takefocus=1, bd=0, cursor="hand2")
         self.key = key
         self.title = title
         self.on_pick = on_pick
         self.selected = selected
         self.swatch_bg = bg
-        self.bind("<Button-1>", lambda e: on_pick(key))
+        self.bind("<Button-1>", lambda e: self._pick())
+        self.bind("<Return>", lambda e: self._pick())
+        self.bind("<space>", lambda e: self._pick())
         self._draw()
+
+    def _pick(self):
+        try:
+            self.focus_set()
+        except tk.TclError:
+            pass
+        self.on_pick(self.key)
+        return "break"
 
     def _draw(self):
         self.delete("all")
@@ -427,6 +449,12 @@ class SettingsPage(tk.Frame):
             look, i18n.t("settings.text_size"),
             [("1.0", "100%"), ("1.25", "125%"), ("1.5", "150%")],
             str(theme.font_scale()), self._set_text_scale)
+        self.motion_seg = self._segment_row(
+            look, i18n.t("settings.motion"),
+            [("full", i18n.t("settings.motion_full")),
+             ("reduced", i18n.t("settings.motion_reduced"))],
+            "reduced" if self.app.settings.get("reduce_motion", False) else "full",
+            self._set_motion)
 
         # ---------------- location
         loc = Section(wrap, i18n.t("settings.location"), "Any place on Earth", "pin")
@@ -512,6 +540,28 @@ class SettingsPage(tk.Frame):
                                  self._set_min_severity, bg=notif.fill, height=30,
                                  font=theme.font(8, "bold"))
         self.sev_seg.pack(side="right")
+        snd_row = tk.Frame(notif.content, bg=notif.fill)
+        snd_row.pack(fill="x", pady=(6, 0))
+        label(snd_row, i18n.t("settings.sound_level"), 9, fg=theme.TEXT_SOFT,
+              bg=notif.fill).pack(side="left")
+        self.sound_seg = Segmented(
+            snd_row, [("all", i18n.t("settings.sound_all")),
+                      ("severe", i18n.t("settings.sound_severe")),
+                      ("extreme", i18n.t("settings.sound_extreme"))],
+            self.app.settings.get("sound_min_severity", "severe"),
+            self._set_sound_level, bg=notif.fill, height=30, font=theme.font(8, "bold"))
+        self.sound_seg.pack(side="right")
+        cd_row = tk.Frame(notif.content, bg=notif.fill)
+        cd_row.pack(fill="x", pady=(6, 0))
+        label(cd_row, i18n.t("settings.cooldown"), 9, fg=theme.TEXT_SOFT,
+              bg=notif.fill).pack(side="left")
+        self.cooldown_seg = Segmented(
+            cd_row, [("0", i18n.t("settings.cooldown_none")),
+                     ("30", i18n.t("settings.cooldown_30")),
+                     ("120", i18n.t("settings.cooldown_120"))],
+            str(int(self.app.settings.get("notify_cooldown_minutes", 30) or 0)),
+            self._set_cooldown, bg=notif.fill, height=30, font=theme.font(8, "bold"))
+        self.cooldown_seg.pack(side="right")
         test_row = tk.Frame(notif.content, bg=notif.fill)
         test_row.pack(fill="x", pady=(10, 0))
         PillButton(test_row, i18n.t("settings.send_test"), command=self._test,
@@ -711,6 +761,10 @@ class SettingsPage(tk.Frame):
         self.win_section = win
         self.autostart_toggle = self._toggle_row(
             win, i18n.t("settings.autostart"), autostart.enabled(), self._set_autostart)
+        self.autostart_note = label(win.content, i18n.t("settings.autostart_note"), 8,
+                                    fg=theme.MUTED_DIM, bg=win.fill, wraplength=720,
+                                    justify="left")
+        self.autostart_note.pack(anchor="w", pady=(0, 2))
         self.mini_toggle = self._toggle_row(
             win, i18n.t("settings.mini"),
             bool((self.app.settings.get("mini", {}) or {}).get("on")), self._set_mini)
@@ -831,6 +885,19 @@ class SettingsPage(tk.Frame):
     def _set_min_severity(self, value):
         self.app.settings.set("notify_min_severity", value)
         self.app.settings.save()
+
+    def _set_sound_level(self, value):
+        self.app.settings.set("sound_min_severity", value)
+        self.app.settings.save()
+
+    def _set_cooldown(self, value):
+        self.app.settings.set("notify_cooldown_minutes", int(value))
+        self.app.settings.save()
+
+    def _set_motion(self, value):
+        self.app.settings.set("reduce_motion", value == "reduced")
+        self.app.settings.save()
+        self.app.set_reduce_motion(value == "reduced")
 
     def _pick_theme(self, key):
         if key == "custom":
@@ -1423,8 +1490,11 @@ class SettingsPage(tk.Frame):
             self._ui(lambda: self._install_progress(percent))
 
         try:
+            checksum = updater.fetch_checksum(result.get("release") or {},
+                                               str(asset.get("name") or "WeatherAlertMonitor.exe"))
             path = updater.download_asset(asset, dest, progress)
-            ok, detail = updater.verify_exe(path, version, int(asset.get("size") or 0))
+            ok, detail = updater.verify_exe(path, version, int(asset.get("size") or 0),
+                                             checksum)
             if not ok:
                 raise updater.UpdateError(detail)
         except Exception as exc:
@@ -1514,6 +1584,7 @@ class SettingsPage(tk.Frame):
         self.app.settings.save()
         i18n.set_language(self.app.settings.get("language", "en"))
         theme.set_font_scale(self.app.settings.get("text_scale", 1.0))
+        theme.set_reduce_motion(self.app.settings.get("reduce_motion", False))
         theme.apply(self.app.settings.get("theme", "graphite"),
                     self.app.settings.get("theme_custom", {}) or {})
         messagebox.showinfo(i18n.t("settings.import"), i18n.t("settings.imported"), parent=self)
@@ -1623,6 +1694,9 @@ class SettingsPage(tk.Frame):
         self.refresh_ui()
 
     def refresh_ui(self):
+        checked = self.app._checked_text() if hasattr(self.app, "_checked_text") else ""
+        if checked:
+            self.status_note.config(text=i18n.t("settings.last_checked", time=checked))
         place = self.app.settings.place
         if place.get("name"):
             detail = ", ".join([p for p in (place.get("admin1"), place.get("country")) if p])
@@ -1638,6 +1712,10 @@ class SettingsPage(tk.Frame):
         )
         self._update_emergency_note()
         self._update_tone_note()
+        if hasattr(self, "motion_seg"):
+            self.motion_seg.set("reduced" if self.app.settings.get("reduce_motion", False) else "full")
+            self.sound_seg.set(str(self.app.settings.get("sound_min_severity", "severe")))
+            self.cooldown_seg.set(str(int(self.app.settings.get("notify_cooldown_minutes", 30) or 0)))
         self._render_places()
         if self._travel_signature() != getattr(self, "_travel_sig", None):
             self._render_travel()

@@ -176,6 +176,41 @@ def from_gdacs(raw: dict) -> Alert:
     )
 
 
+DWD_GROUP_CATEGORY = {
+    "FOG": "fog", "WIND": "wind", "FROST": "cold", "THUNDERSTORM": "thunderstorm",
+    "RAIN": "rain", "SNOWFALL": "snow", "SNOW": "snow", "ICE": "ice",
+    "GLATTEIS": "ice", "HEAT": "heat", "UV": "uv", "HAIL": "thunderstorm",
+}
+DWD_SEVERITY = {"minor": "minor", "moderate": "moderate", "severe": "severe",
+                "extreme": "extreme"}
+
+
+def from_dwd(raw: dict) -> Alert:
+    """Official German DWD warning from the public WFS CAP layer."""
+    event = (raw.get("event") or "Weather warning").strip()
+    description = raw.get("description") or ""
+    group = str(raw.get("group") or "").upper()
+    category = DWD_GROUP_CATEGORY.get(group) or categorize(event, description)
+    severity = DWD_SEVERITY.get(str(raw.get("severity") or "").lower(), "moderate")
+    return Alert(
+        id=raw.get("id") or f"dwd-{category}-{event}",
+        title=raw.get("headline") or event,
+        category=category,
+        severity=severity,
+        source="Deutscher Wetterdienst (DWD)",
+        headline=raw.get("headline") or event,
+        description=description,
+        instruction=raw.get("instruction") or "",
+        area=raw.get("area") or "Germany",
+        onset=raw.get("onset") or "",
+        ends=raw.get("ends") or "",
+        link=raw.get("link") or "https://www.dwd.de/DE/wetter/warnungen_aktuell/warnanwendung_node.html",
+        sound=sound_for(category),
+        derived=False,
+        icon=CATEGORY_META.get(category, CATEGORY_META["other"])[1],
+    )
+
+
 def from_spc(raw: dict) -> Alert:
     """US Storm Prediction Center Day 1 outlook (official)."""
     label = (raw.get("label") or "SLGT").upper()
@@ -495,7 +530,7 @@ POLLEN_FIELDS = ("grass_pollen", "birch_pollen", "alder_pollen", "olive_pollen",
 def derive_health_alerts(air: dict | None) -> list[Alert]:
     """Air quality and pollen alerts from the free Open-Meteo air feed."""
     out: list[Alert] = []
-    if not air:
+    if not air or air.get("unavailable") or air.get("stale"):
         return out
     cur = air.get("current") or {}
     us = cur.get("us_aqi")
@@ -643,11 +678,18 @@ def derive_custom_alerts(weather: dict, place: dict, rules: dict | None) -> list
 def build_alerts(weather: dict | None, place: dict, nws: list | None = None,
                  gdacs: list | None = None, spc: dict | None = None,
                  eccc: list | None = None, air: dict | None = None,
-                 settings=None) -> list[Alert]:
+                 settings=None, regional: list | None = None) -> list[Alert]:
     alerts: list[Alert] = []
     for raw in nws or []:
         try:
             alerts.append(from_nws(raw))
+        except Exception:
+            continue
+    for raw in regional or []:
+        try:
+            feed = str(raw.get("feed") or "").lower()
+            if feed == "dwd":
+                alerts.append(from_dwd(raw))
         except Exception:
             continue
     for raw in gdacs or []:
@@ -676,10 +718,11 @@ def build_alerts(weather: dict | None, place: dict, nws: list | None = None,
                     weather, place, settings.get("custom_rules", {}) or {}))
             except Exception:
                 pass
-    try:
-        alerts.extend(derive_health_alerts(air))
-    except Exception:
-        pass
+    if isinstance(air, dict) and not air.get("unavailable") and not air.get("stale"):
+        try:
+            alerts.extend(derive_health_alerts(air))
+        except Exception:
+            pass
 
     # de-duplicate: official wins over derived for the same category. A user
     # rule can replace the general forecast alert with the same category, but
@@ -719,7 +762,7 @@ def in_quiet_hours(settings, now=None) -> bool:
     return current >= start or current < end
 
 
-def _decision_state(settings) -> dict:
+def _decision_state(settings, cooldowns: dict | None = None) -> dict:
     return {
         "enabled": bool(settings.get("notifications", True)),
         "snoozed": float(settings.get("snooze_until", 0) or 0) > time.time(),
@@ -731,7 +774,14 @@ def _decision_state(settings) -> dict:
         "quiet_allow": (settings.get("quiet_hours", {}) or {}).get("allow_extreme", True),
         "official": bool(settings.get("notify_official", True)),
         "derived": bool(settings.get("notify_derived", True)),
+        "cooldowns": (settings.get("alert_cooldowns", {}) or {}) if cooldowns is None else cooldowns,
+        "cooldown_seconds": max(0, int(settings.get("notify_cooldown_minutes", 30) or 0)) * 60,
+        "now": time.time(),
     }
+
+
+def _cooldown_key(alert: Alert) -> str:
+    return f"{alert.extra.get('place_key', '')}|{alert.category}"
 
 
 def notification_reason(alert: Alert, state: dict) -> str:
@@ -752,6 +802,12 @@ def notification_reason(alert: Alert, state: dict) -> str:
         return "forecast"
     if not alert.derived and not state["official"]:
         return "official"
+    # A short pause for small alerts of the same type at the same place.
+    # Severe and extreme alerts always pass.
+    if alert.rank < 2 and state["cooldown_seconds"] > 0:
+        last = float(state["cooldowns"].get(_cooldown_key(alert), 0) or 0)
+        if last and state["now"] - last < state["cooldown_seconds"]:
+            return "cooldown"
     return "sent"
 
 
@@ -763,9 +819,9 @@ def filter_for_notifications(alerts: list[Alert], settings) -> list[Alert]:
     return [a for a in fresh if not settings.was_seen(a.signature())]
 
 
-def explain_notifications(alerts: list[Alert], settings) -> list[dict]:
+def explain_notifications(alerts: list[Alert], settings, cooldowns: dict | None = None) -> list[dict]:
     """Say why each active alert will or will not send a Windows popup."""
-    state = _decision_state(settings)
+    state = _decision_state(settings, cooldowns=cooldowns)
     out = []
     for alert in alerts:
         reason = notification_reason(alert, state)

@@ -502,10 +502,17 @@ def fetch_air(lat: float, lon: float) -> dict | None:
         return None
     hourly = data.get("hourly") or {}
     keys = [k for k in _AIR_HOURLY.split(",") if k]
-    return {"current": current, "timezone": data.get("timezone", "UTC"),
-            "hourly": {"time": hourly.get("time") or [],
-                       **{key: hourly.get(key) or [] for key in keys}},
-            "fetched_at": time.time()}
+    # An outage can return a block of zeros. That is not clean air. Mark it as
+    # unavailable so the health page can show "No data" or a last good reading.
+    measures = [current.get(k) for k in ("european_aqi", "us_aqi", "pm2_5", "pm10", "ozone")]
+    numbers = [v for v in measures if isinstance(v, (int, float))]
+    unavailable = not numbers or all(float(v) == 0.0 for v in numbers)
+    result = {"current": current, "timezone": data.get("timezone", "UTC"),
+              "hourly": {"time": hourly.get("time") or [],
+                         **{key: hourly.get(key) or [] for key in keys}},
+              "fetched_at": time.time(), "observed_at": current.get("time") or "",
+              "unavailable": bool(unavailable), "source": "Open-Meteo"}
+    return result
 
 
 

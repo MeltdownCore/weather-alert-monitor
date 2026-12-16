@@ -36,8 +36,12 @@ class AlertToast(tk.Canvas):
             self.tk.call("raise", self._w)
         except tk.TclError:
             pass
-        start = self.x_offset
-        self._anim.tween(420, lambda t: self._slide(start * (1 - t)))
+        from .. import theme
+        if theme.reduce_motion():
+            self._slide(0)
+        else:
+            start = self.x_offset
+            self._anim.tween(420, lambda t: self._slide(start * (1 - t)))
         self.after(9000, self.hide)
 
     def _slide(self, offset):
@@ -48,6 +52,10 @@ class AlertToast(tk.Canvas):
         if not self.visible:
             return
         self.visible = False
+        from .. import theme
+        if theme.reduce_motion():
+            self.place_forget()
+            return
         start = self.x_offset
         self._anim.tween(300, lambda t: self._slide(start + (self.WIDTH + 40 - start) * t),
                          on_done=lambda: self.place_forget())

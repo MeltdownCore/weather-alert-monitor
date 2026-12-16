@@ -135,6 +135,7 @@ def toast_supported() -> bool:
 
 _ACTIONS = r"""
   <actions>
+    <action content="Open alerts" arguments="wam://alerts" activationType="protocol" />
     <action content="Open radar" arguments="wam://radar" activationType="protocol" />
     <action content="Snooze 1 hour" arguments="wam://snooze" activationType="protocol" />
   </actions>"""
@@ -153,33 +154,45 @@ def _show(app_id: str, title: str, body: str, link: str, duration: str,
     return _run_powershell(script)
 
 
+def show_toast_result(title: str, body: str, link: str = "", severity: str = "moderate",
+                      duration: str = "long", actions: bool = False) -> tuple[bool, str]:
+    """Show a native toast and return (accepted, diagnostic text).
+
+    If action buttons are rejected, a plain toast is sent before giving up.
+    """
+    link = link or "wam://alerts"
+    ok, out = _show(AUMID, title, body, link, duration, actions)
+    if ok:
+        return True, out or "WAM-TOAST-OK"
+    ok2, out2 = _show(_PS_FALLBACK_ID, title, body, link, duration, actions)
+    if ok2:
+        return True, out2 or "WAM-TOAST-OK"
+    if actions:
+        # Some Windows builds reject action buttons. Send a plain toast instead.
+        ok3, out3 = _show(AUMID, title, body, link, duration, False)
+        if ok3:
+            return True, out3 or "WAM-TOAST-OK (no action buttons)"
+        ok4, out4 = _show(_PS_FALLBACK_ID, title, body, link, duration, False)
+        if ok4:
+            return True, out4 or "WAM-TOAST-OK (no action buttons)"
+        out = out3 or out4 or out2 or out
+    else:
+        out = out2 or out
+    return False, out or "Windows did not accept the notification"
+
+
 def show_toast(title: str, body: str, link: str = "", severity: str = "moderate",
                duration: str = "long", actions: bool = False) -> bool:
     """Show a native Windows notification. Returns True when Windows took it."""
-    link = link or "https://open-meteo.com"
-    ok, _ = _show(AUMID, title, body, link, duration, actions)
-    if ok:
-        return True
-    # Older Windows builds may reject an unregistered id. Keep notifications working.
-    ok, _ = _show(_PS_FALLBACK_ID, title, body, link, duration, actions)
-    if ok:
-        return True
-    if actions:
-        # Some Windows builds reject action buttons. Send a plain toast instead.
-        return show_toast(title, body, link=link, severity=severity, duration=duration,
-                          actions=False)
-    return False
+    ok, _ = show_toast_result(title, body, link=link, severity=severity,
+                              duration=duration, actions=actions)
+    return ok
 
 
 def show_toast_verbose(title: str, body: str, link: str = "",
                        duration: str = "long", actions: bool = False) -> tuple[bool, str]:
     """Same path as show_toast, with the diagnostic text for the settings test."""
-    link = link or "https://open-meteo.com"
-    ok, out = _show(AUMID, title, body, link, duration, actions)
-    if ok:
-        return True, out
-    ok2, out2 = _show(_PS_FALLBACK_ID, title, body, link, duration, actions)
-    return ok2, out2 if ok2 else out
+    return show_toast_result(title, body, link=link, duration=duration, actions=actions)
 
 
 def show_test_toast() -> bool:
@@ -188,6 +201,12 @@ def show_test_toast() -> bool:
         "Weather Alert Monitor can show Windows alerts. The name above is the app.",
         severity="moderate",
     )
+
+
+def show_alert_toast(title: str, body: str, severity: str = "moderate") -> tuple[bool, str]:
+    """Send one alert notification with the app's action buttons and app link."""
+    return show_toast_result(title, body, link="wam://alerts", severity=severity,
+                             duration="long", actions=True)
 
 
 def flash_window(hwnd: int) -> None:

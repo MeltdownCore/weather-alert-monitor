@@ -97,7 +97,8 @@ class PillButton(tk.Canvas):
     def __init__(self, master, text="", command=None, width=None, height=38,
                  variant="primary", icon=None, font=None, radius=None, **kwargs):
         bg = kwargs.pop("bg", master["bg"])
-        super().__init__(master, bg=bg, highlightthickness=0, bd=0,
+        super().__init__(master, bg=bg, highlightthickness=1, highlightbackground=bg,
+                         highlightcolor=theme.ACCENT, takefocus=1, bd=0,
                          height=height, width=width or 1, **kwargs)
         self.text = text
         self.command = command
@@ -113,7 +114,10 @@ class PillButton(tk.Canvas):
         self.bind("<Enter>", self._on_enter)
         self.bind("<Leave>", self._on_leave)
         self.bind("<Button-1>", self._on_press)
+        self.bind("<Button-1>", lambda e: self.focus_set(), add="+")
         self.bind("<ButtonRelease-1>", self._on_release)
+        self.bind("<Return>", self._activate)
+        self.bind("<space>", self._activate)
         self.bind("<Configure>", lambda e: self._draw())
         self.configure(cursor="hand2")
 
@@ -164,6 +168,11 @@ class PillButton(tk.Canvas):
         else:
             self.create_text(cx, h / 2 + 1, text=self.text, font=self.font, fill=color)
 
+    def _activate(self, _=None):
+        if self.command:
+            self.command()
+        return "break"
+
     def _on_enter(self, _=None):
         self._anim.tween(140, lambda t: (setattr(self, "_hover", t), self._draw()))
 
@@ -187,7 +196,9 @@ class IconButton(tk.Canvas):
     def __init__(self, master, icon="refresh", command=None, size=36, bg=None, color=None,
                  tooltip=""):
         bg = bg or master["bg"]
-        super().__init__(master, bg=bg, width=size, height=size, highlightthickness=0, bd=0)
+        super().__init__(master, bg=bg, width=size, height=size, highlightthickness=1,
+                         highlightbackground=bg, highlightcolor=theme.ACCENT,
+                         takefocus=1, bd=0)
         self.icon_name = icon
         self.command = command
         self.size = size
@@ -196,9 +207,20 @@ class IconButton(tk.Canvas):
         self._anim = Anim(self)
         self.bind("<Enter>", lambda e: self._state(True))
         self.bind("<Leave>", lambda e: self._state(False))
-        self.bind("<Button-1>", lambda e: command and command())
+        self.bind("<Button-1>", self._press)
+        self.bind("<Return>", self._press)
+        self.bind("<space>", self._press)
         self.configure(cursor="hand2")
         self._draw()
+
+    def _press(self, _=None):
+        try:
+            self.focus_set()
+        except tk.TclError:
+            pass
+        if self.command:
+            self.command()
+        return "break"
 
     def set_icon(self, name):
         self.icon_name = name
@@ -221,7 +243,9 @@ class IconButton(tk.Canvas):
 class Toggle(tk.Canvas):
     def __init__(self, master, value=True, command=None, width=46, height=26, bg=None):
         bg = bg or master["bg"]
-        super().__init__(master, bg=bg, width=width, height=height, highlightthickness=0, bd=0)
+        super().__init__(master, bg=bg, width=width, height=height, highlightthickness=1,
+                         highlightbackground=bg, highlightcolor=theme.ACCENT,
+                         takefocus=1, bd=0)
         self.w, self.h = width, height
         self.value = bool(value)
         self.command = command
@@ -229,9 +253,15 @@ class Toggle(tk.Canvas):
         self._anim = Anim(self)
         self.configure(cursor="hand2")
         self.bind("<Button-1>", self._toggle)
+        self.bind("<Return>", self._toggle)
+        self.bind("<space>", self._toggle)
         self._draw()
 
     def _toggle(self, _=None):
+        try:
+            self.focus_set()
+        except tk.TclError:
+            pass
         self.value = not self.value
         target = 1.0 if self.value else 0.0
         start = self.progress
@@ -269,9 +299,31 @@ class Segmented(tk.Canvas):
         super().__init__(master, bg=bg, height=height, width=width, highlightthickness=0, bd=0)
         self._anim = Anim(self)
         self.bind("<Button-1>", self._click)
+        self.bind("<Right>", lambda e: self._step(1))
+        self.bind("<Left>", lambda e: self._step(-1))
+        self.bind("<Return>", self._click_key)
+        self.bind("<space>", self._click_key)
         self.bind("<Configure>", lambda e: self._draw())
-        self.configure(cursor="hand2")
+        self.configure(cursor="hand2", takefocus=1, highlightthickness=1,
+                       highlightbackground=bg, highlightcolor=theme.ACCENT)
         self._draw()
+
+    def _step(self, delta):
+        try:
+            idx = self.options.index(self.value) + delta
+        except ValueError:
+            idx = 0
+        idx = int(clamp(idx, 0, len(self.options) - 1))
+        self.set(self.options[idx], notify=True)
+        return "break"
+
+    def _click_key(self, _=None):
+        try:
+            self.focus_set()
+        except tk.TclError:
+            pass
+        self._step(1)
+        return "break"
 
     def set(self, value, notify=False):
         if value not in self.options:
@@ -292,6 +344,10 @@ class Segmented(tk.Canvas):
         return w, each
 
     def _click(self, event):
+        try:
+            self.focus_set()
+        except tk.TclError:
+            pass
         w, each = self._bounds()
         idx = int((event.x - self.pad) // each) if each else 0
         idx = int(clamp(idx, 0, len(self.options) - 1))

@@ -31,8 +31,17 @@ class Anim:
         self._jobs = []
 
     def tween(self, duration_ms, on_frame, easing=ease_out_cubic, on_done=None, fps=60):
-        """on_frame(t) with t from 0..1."""
+        """on_frame(t) with t from 0..1. Reduced motion jumps to the end."""
         self.cancel()
+        from .. import theme
+        if theme.reduce_motion():
+            try:
+                on_frame(1.0)
+                if on_done:
+                    on_done()
+            except Exception:
+                pass
+            return
         start = time.perf_counter()
         interval = max(8, int(1000 / fps))
 
@@ -54,7 +63,14 @@ class Anim:
         step()
 
     def repeat(self, interval_ms, on_tick):
-        """on_tick(dt_seconds). Stops when widget dies."""
+        """on_tick(dt_seconds). Stops when widget dies. Reduced motion runs once."""
+        from .. import theme
+        if theme.reduce_motion():
+            try:
+                on_tick(max(0.016, min(0.08, interval_ms / 1000.0)))
+            except Exception:
+                pass
+            return
         last = [time.perf_counter()]
 
         def step():

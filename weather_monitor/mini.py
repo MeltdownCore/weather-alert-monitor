@@ -68,8 +68,12 @@ class MiniWindow(tk.Toplevel):
         condition = theme.condition_text(cur.get("code")) if cur else i18n.t("mini.waiting")
         c.create_text(20, 67, text=condition, anchor="w", font=theme.font(10, "bold"),
                       fill=theme.TEXT_SOFT, width=w - 120)
-        c.create_text(20, 89, text=short_place(place) if place.get("name") else i18n.t("mini.no_location"),
-                      anchor="w", font=theme.font(8), fill=theme.MUTED, width=w - 60)
+        checked = self.app._checked_text() if hasattr(self.app, "_checked_text") else ""
+        place_line = short_place(place) if place.get("name") else i18n.t("mini.no_location")
+        if checked:
+            place_line += " · " + i18n.t("mini.checked", time=checked)
+        c.create_text(20, 89, text=place_line,
+                      anchor="w", font=theme.font(8), fill=theme.MUTED, width=w - 40)
 
         alerts = len(self.app.alerts)
         chip = f"{alerts}" if alerts else "OK"

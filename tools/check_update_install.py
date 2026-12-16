@@ -40,13 +40,42 @@ check("built exe exists", EXE.is_file(), str(EXE))
 check("version is the built exe version", (EXE.is_file()
       and updater.file_version(EXE) == config.VERSION + ".0"),
       updater.file_version(EXE) if EXE.is_file() else "missing")
+digest = sha256(EXE) if EXE.is_file() else "0" * 64
+sums_text = digest + "  WeatherAlertMonitor.exe\n"
 if EXE.is_file():
-    ok, detail = updater.verify_exe(EXE, config.VERSION, EXE.stat().st_size)
-    check("verify accepts the real exe", ok, detail)
+    ok, detail = updater.verify_exe(EXE, config.VERSION, EXE.stat().st_size, digest)
+    check("verify accepts the real exe with its SHA-256", ok, detail)
+    ok, _ = updater.verify_exe(EXE, config.VERSION, EXE.stat().st_size,
+                               "0" * 64)
+    check("verify rejects a wrong SHA-256", not ok)
     ok, _ = updater.verify_exe(EXE, "9.9.9")
     check("verify rejects another version", not ok)
     ok, _ = updater.verify_exe(EXE, config.VERSION, EXE.stat().st_size + 1)
     check("verify rejects a wrong size", not ok)
+    sums = ROOT / "dist" / "SHA256SUMS.txt"
+    values = updater.parse_checksums(sums.read_text(encoding="utf-8")) if sums.is_file() else {}
+    check("dist/SHA256SUMS.txt lists the exe", values.get("weatheralertmonitor.exe") == digest,
+          str(sums))
+try:
+    updater.fetch_checksum({"assets": []})
+    check("fetch_checksum fails without a checksum asset", False)
+except updater.UpdateError as exc:
+    check("fetch_checksum fails without a checksum asset", "SHA256SUMS" in str(exc), str(exc))
+
+original_download = updater.download_asset
+
+def fake_download(asset, dest, progress=None):
+    dest = pathlib.Path(dest)
+    dest.write_text(sums_text, encoding="utf-8")
+    return dest
+
+try:
+    updater.download_asset = fake_download
+    got = updater.fetch_checksum({"assets": [{"name": "SHA256SUMS.txt",
+                                                "url": "https://github.com/x/y/releases/download/v1/x"}]})
+    check("fetch_checksum returns the exe SHA-256", got == sums_text.split()[0], got)
+finally:
+    updater.download_asset = original_download
 
 small = TMP / "small.exe"
 small.write_bytes(b"MZ" + b"0" * 100)
@@ -137,6 +166,7 @@ folder = TMP / "updates"
 folder.mkdir()
 (folder / "old.exe").write_bytes(b"x")
 (folder / "old.part").write_bytes(b"x")
+(folder / "SHA256SUMS.txt").write_text("old", encoding="utf-8")
 updater.cleanup_update_dir(folder)
 check("cleanup removes old downloads", not list(folder.iterdir()))
 

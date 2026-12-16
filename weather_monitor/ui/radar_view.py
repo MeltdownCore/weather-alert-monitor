@@ -71,7 +71,7 @@ class RadarPage(tk.Frame):
         self.pending = set()
         self.gen = 0
         self.cache_key = None
-        self.playing = True
+        self.playing = not theme.reduce_motion()
         self.shown = False
         self.photo = None
         self.image_item = None
@@ -111,8 +111,8 @@ class RadarPage(tk.Frame):
         self.map.bind("<MouseWheel>", self._on_wheel)
 
         # floating controls
-        self.play_btn = IconButton(self.map, "pause", self.toggle_play, size=38, bg="#0D1728",
-                                   color=theme.TEXT)
+        self.play_btn = IconButton(self.map, "pause" if self.playing else "play",
+                                   self.toggle_play, size=38, bg="#0D1728", color=theme.TEXT)
         self.play_win = self.map.create_window(18, 18, window=self.play_btn, anchor="nw")
         self.zoom_in = IconButton(self.map, "plus", lambda: self.zoom_by(1), size=34, bg="#0D1728",
                                   color=theme.TEXT_SOFT)
@@ -400,6 +400,8 @@ class RadarPage(tk.Frame):
             self._schedule_play()
 
     def _schedule_play(self, delay=700):
+        if theme.reduce_motion() and not self.playing:
+            return
         if self._anim_job:
             try:
                 self.after_cancel(self._anim_job)

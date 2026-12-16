@@ -1,6 +1,7 @@
 """Main window, navigation, refresh loop and notification dispatch."""
 from __future__ import annotations
 
+import json
 import os
 import queue
 import threading
@@ -9,7 +10,7 @@ import tkinter as tk
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
-from . import api, commands, config, diary, i18n, theme, toasts, tray, updater, voice
+from . import api, commands, config, diary, i18n, official, theme, toasts, tray, updater, voice
 from .alerts import (build_alerts, explain_notifications, filter_for_notifications,
                      in_quiet_hours)
 from .mini import MiniWindow
@@ -21,7 +22,7 @@ from .ui.icons import draw_icon, set_window_icon
 from .ui.overlay import AlertToast
 from .ui.scene import Spinner
 from .ui.widgets import Chip, IconButton
-from .utils import clamp, fmt_temp, human_time_ago, mix, short_place
+from .utils import clamp, fmt_temp, human_time_ago, mix, short_place, truncate
 
 NAV = (
     ("dashboard", "nav.dashboard", "dashboard"),
@@ -38,7 +39,9 @@ NAV_KEYS = {item[0] for item in NAV}
 class NavItem(tk.Canvas):
     def __init__(self, master, key, title, icon, command, bg=None):
         bg = bg or theme.SIDEBAR
-        super().__init__(master, bg=bg, height=44, highlightthickness=0, bd=0, width=196)
+        super().__init__(master, bg=bg, height=44, highlightthickness=1,
+                         highlightbackground=bg, highlightcolor=theme.ACCENT,
+                         takefocus=1, bd=0, width=196)
         self.key = key
         self.title = title
         self.icon = icon
@@ -51,8 +54,18 @@ class NavItem(tk.Canvas):
         self.configure(cursor="hand2")
         self.bind("<Enter>", lambda e: self._hover(True))
         self.bind("<Leave>", lambda e: self._hover(False))
-        self.bind("<Button-1>", lambda e: command(self.key))
+        self.bind("<Button-1>", lambda e: self._pick())
+        self.bind("<Return>", lambda e: self._pick())
+        self.bind("<space>", lambda e: self._pick())
         self.bind("<Configure>", lambda e: self._draw())
+
+    def _pick(self):
+        try:
+            self.focus_set()
+        except tk.TclError:
+            pass
+        self.command(self.key)
+        return "break"
 
     def set_active(self, active):
         self.active = active
@@ -132,7 +145,7 @@ class Sidebar(tk.Frame):
         footer.pack(fill="x", padx=20, pady=14)
         tk.Label(footer, text="100% free data", font=theme.font(8, "bold"), fg=theme.OK,
                  bg=theme.SIDEBAR).pack(anchor="w")
-        tk.Label(footer, text="Open-Meteo · RainViewer\nNWS · SPC · ECCC · GDACS",
+        tk.Label(footer, text="Open-Meteo · RainViewer\nNWS · SPC · ECCC · DWD · GDACS",
                  font=theme.font(8), fg=theme.MUTED_DIM, bg=theme.SIDEBAR,
                  justify="left").pack(anchor="w", pady=(4, 6))
         tk.Label(footer, text=f"v{config.VERSION}", font=theme.font(8), fg=theme.MUTED_DIM,
@@ -182,6 +195,7 @@ class WeatherApp(tk.Tk):
         self.settings = Settings(settings_path)
         i18n.set_language(self.settings.get("language", "en"))
         theme.set_font_scale(self.settings.get("text_scale", 1.0))
+        theme.set_reduce_motion(self.settings.get("reduce_motion", False))
         theme.apply(self.settings.get("theme", "graphite"),
                     self.settings.get("theme_custom", {}) or {})
         self.title(f"{config.APP_NAME} {config.VERSION}")
@@ -198,6 +212,16 @@ class WeatherApp(tk.Tk):
         self.weather = None
         self.alerts = []
         self.place_data: dict[str, dict] = {}
+        self.official_coverage = None
+        self.last_check_at = 0.0
+        self._last_tick_at = time.time()
+        self._away_since = 0.0
+        self._pending_toasts: dict[str, dict] = {}
+        self._failed_until: dict[str, float] = {}
+        self._failed_errors: dict[str, str] = {}
+        self._force_refresh = False
+        self._retry_job = None
+        self._toast_retry_delays = (30.0, 120.0)
         self.radar_index = None
         self.confidence = None
         self.climate = None
@@ -236,6 +260,15 @@ class WeatherApp(tk.Tk):
         if self._cache_ok(cached):
             self.weather = cached.get("weather")
             self.last_update = float(cached.get("saved", 0))
+        self.air_cache = JsonCache(config.AIR_CACHE)
+        self._previous_alerts = []
+        state = self._read_alert_state()
+        active_key = self.settings.place_key(self.settings.place)
+        if state.get("place_key") == active_key:
+            last = float(state.get("last_check") or 0)
+            if last and time.time() - last > 120:
+                self._away_since = last
+            self._previous_alerts = state.get("alerts") or []
 
         self.protocol("WM_DELETE_WINDOW", self.on_close)
         self.bind("<F5>", lambda e: self.request_refresh())
@@ -309,13 +342,20 @@ class WeatherApp(tk.Tk):
         except Exception:
             self.tray = None
 
+    def _checked_text(self) -> str:
+        if not self.last_check_at:
+            return ""
+        return time.strftime("%H:%M", time.localtime(self.last_check_at))
+
     def _tray_tip(self) -> str:
         cur = (self.weather or {}).get("current") or {}
         temp = fmt_temp(cur.get("temp"), self.settings.temp_unit(), with_unit=True)
+        checked = self._checked_text()
+        tail = (" - " + i18n.t("mini.checked", time=checked)) if checked else ""
         if cur.get("temp") is None:
-            return config.APP_NAME
+            return config.APP_NAME + tail
         state = "paused" if self.paused else f"{len(self.alerts)} alerts"
-        return f"{config.APP_NAME} - {temp}, {state}"
+        return f"{config.APP_NAME} - {temp}, {state}{tail}"
 
     def _build_topbar(self):
         bar = tk.Frame(self.main, bg=theme.BG, height=74)
@@ -395,9 +435,11 @@ class WeatherApp(tk.Tk):
         if not self.settings.select_place(key):
             return
         self.settings.save()
+        self._clear_pending_toasts()
         self.weather = None
         self.alerts = []
         self.place_data = {}
+        self.official_coverage = None
         self.confidence = None
         self.climate = None
         self.climate_key = ""
@@ -434,7 +476,7 @@ class WeatherApp(tk.Tk):
             page.on_show()
         except Exception:
             pass
-        if animate:
+        if animate and not theme.reduce_motion():
             anim = Anim(page)
             anim.tween(240, lambda t: page.place_configure(x=int(28 * (1 - t))))
 
@@ -533,6 +575,10 @@ class WeatherApp(tk.Tk):
         theme.set_font_scale(value)
         self.rebuild_shell(self.current_page or "settings")
 
+    def set_reduce_motion(self, value: bool):
+        theme.set_reduce_motion(bool(value))
+        self.rebuild_shell(self.current_page or "settings")
+
     # ------------------------------------------------------------------ data
     @property
     def place(self) -> dict:
@@ -575,7 +621,34 @@ class WeatherApp(tk.Tk):
     @staticmethod
     def _blank_item() -> dict:
         return {"weather": None, "nws": [], "gdacs": [], "spc": None,
-                "eccc": [], "air": None, "marine": None, "confidence": None}
+                "eccc": [], "regional": [], "coverage": None,
+                "air": None, "marine": None, "confidence": None}
+
+    def _read_alert_state(self) -> dict:
+        try:
+            data = json.loads(config.ALERT_STATE.read_text(encoding="utf-8"))
+            return data if isinstance(data, dict) else {}
+        except (OSError, ValueError):
+            return {}
+
+    def _write_alert_state(self, alerts: list) -> None:
+        rows = []
+        for alert in alerts:
+            rows.append({
+                "id": alert.signature(), "title": alert.title,
+                "severity": alert.severity, "source": alert.source,
+                "place": alert.place or "", "category": alert.category,
+                "derived": bool(alert.derived),
+            })
+        payload = {"last_check": int(time.time()),
+                   "place_key": self.settings.place_key(self.settings.place),
+                   "alerts": rows}
+        try:
+            tmp = config.ALERT_STATE.with_suffix(".tmp")
+            tmp.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+            os.replace(tmp, config.ALERT_STATE)
+        except OSError:
+            pass
 
     def _fetch_place(self, place, active_key):
         item = self._blank_item()
@@ -600,11 +673,40 @@ class WeatherApp(tk.Tk):
             item["eccc"] = api.fetch_eccc_alerts(place["lat"], place["lon"])
         except Exception:
             item["eccc"] = []
+        try:
+            item["regional"] = official.fetch_for_place(place)
+            item["coverage"] = official.coverage(place)
+        except Exception:
+            item["regional"] = []
+            item["coverage"] = official.coverage(place)
         if self.settings.place_key(place) == active_key:
             try:
-                item["air"] = api.fetch_air(place["lat"], place["lon"])
+                air = api.fetch_air(place["lat"], place["lon"])
             except Exception:
-                item["air"] = None
+                air = None
+            if isinstance(air, dict) and not air.get("unavailable"):
+                try:
+                    self.air_cache.write({"key": active_key, "air": air, "saved": time.time()})
+                except Exception:
+                    pass
+            else:
+                cached = self.air_cache.read() or {}
+                try:
+                    age = time.time() - float(cached.get("saved") or 0)
+                except (TypeError, ValueError):
+                    age = 999999
+                if (isinstance(cached, dict) and cached.get("key") == active_key
+                        and isinstance(cached.get("air"), dict) and age <= 24 * 3600):
+                    air = dict(cached["air"])
+                    air["stale"] = True
+                    air["stale_seconds"] = int(max(0, age))
+                    air["saved_at"] = cached.get("saved")
+                elif isinstance(air, dict):
+                    air = dict(air)
+                    air["unavailable"] = True
+                else:
+                    air = None
+            item["air"] = air
             try:
                 item["marine"] = api.fetch_marine(place["lat"], place["lon"])
             except Exception:
@@ -641,6 +743,8 @@ class WeatherApp(tk.Tk):
                         self._on_update_result(payload)
                     elif kind == "climate":
                         self._on_climate(payload)
+                    elif kind == "delivery":
+                        self._on_delivery_result(payload)
                 except Exception:
                     continue
         finally:
@@ -664,6 +768,8 @@ class WeatherApp(tk.Tk):
             else:
                 self.status = "error"
                 self.error_text = payload.get("error") or "Could not load weather"
+                if not self._away_since and self.last_check_at:
+                    self._away_since = self.last_check_at
                 self.next_refresh_at = time.time() + 60
                 self._update_status_ui()
                 self._broadcast()
@@ -679,46 +785,106 @@ class WeatherApp(tk.Tk):
         if not offline:
             self.last_update = time.time()
         self.status = "offline" if offline else "live"
+        feed_data = any(active.get(k) for k in (
+            "nws", "gdacs", "spc", "eccc", "regional", "air", "marine", "confidence"))
+        if offline and not feed_data:
+            # Cached weather only: keep the previous alert snapshot and the
+            # away marker so a later online check can still report missed and
+            # delayed alerts.
+            self.next_refresh_at = time.time() + 60
+            self._update_status_ui()
+            self._broadcast()
+            return
 
+        now = time.time()
         active_key = self.settings.place_key(self.settings.place)
+        away = self._away_since if self._away_since and now - self._away_since > 120 else 0.0
+        gap_seconds = int(now - away) if away else 0
         items = {active_key: active}
         items.update(payload.get("others") or {})
         places = self.settings.watch_places()
         alerts = []
         self.place_data = {}
+        self.official_coverage = active.get("coverage") or official.coverage(self.settings.place)
+        offsets = dict(self.settings.get("place_utc_offsets", {}) or {})
         for place in places:
             key = self.settings.place_key(place)
             item = items.get(key) or {}
+            place_weather = weather if key == active_key else item.get("weather")
+            if isinstance(place_weather, dict) and place_weather.get("utc_offset") is not None:
+                try:
+                    offsets[key] = {"offset": int(place_weather["utc_offset"]), "saved": int(now)}
+                except (TypeError, ValueError):
+                    pass
             self.place_data[key] = {
-                "weather": weather if key == active_key else item.get("weather"),
+                "weather": place_weather,
                 "air": item.get("air"),
                 "marine": item.get("marine"),
                 "nws": item.get("nws") or [],
                 "gdacs": item.get("gdacs") or [],
+                "regional": item.get("regional") or [],
+                "coverage": item.get("coverage") or official.coverage(place),
             }
             try:
                 found = build_alerts(
-                    weather if key == active_key else item.get("weather"),
-                    place, item.get("nws"), item.get("gdacs"), item.get("spc"),
-                    item.get("eccc"), item.get("air"), settings=self.settings)
+                    place_weather, place, item.get("nws"), item.get("gdacs"),
+                    item.get("spc"), item.get("eccc"), item.get("air"),
+                    settings=self.settings, regional=item.get("regional"))
             except Exception:
                 found = []
             for alert in found:
                 alert.place = place.get("name") or ""
                 alert.id = f"{alert.id}|{key}"
+                alert.extra["place_key"] = key
+                if away and not self.settings.was_seen(alert.signature()):
+                    alert.extra["delayed"] = True
+                    alert.extra["delay_seconds"] = gap_seconds
             alerts.extend(found)
         alerts.sort(key=lambda a: (-a.rank, (a.place or ""), a.title.lower()))
+        new_sigs = {alert.signature() for alert in alerts}
+        if away and gap_seconds <= 7 * 86400:
+            missed_rows = []
+            for prev in self._previous_alerts or []:
+                pid = str(prev.get("id") or "")
+                if not pid or pid in new_sigs:
+                    continue
+                missed_rows.append({
+                    "t": int(now), "id": pid, "title": prev.get("title") or "Alert",
+                    "severity": prev.get("severity") or "moderate",
+                    "source": prev.get("source") or "", "place": prev.get("place") or "",
+                    "category": prev.get("category") or "other",
+                    "missed": True, "away_seconds": gap_seconds,
+                })
+            if missed_rows:
+                append_history(missed_rows)
         self.alerts = alerts
+        self.settings.set("place_utc_offsets", offsets)
+        self.settings.save()
+        self._previous_alerts = [{
+            "id": alert.signature(), "title": alert.title,
+            "severity": alert.severity, "source": alert.source,
+            "place": alert.place or "", "category": alert.category,
+            "derived": bool(alert.derived),
+        } for alert in alerts]
+        self.last_check_at = now
+        self._write_alert_state(alerts)
         try:
             here = self.settings.place.get("name") or ""
             mine = [a for a in alerts if not a.place or a.place == here]
             diary.record_day(weather, self.settings.place, mine)
         except Exception:
             pass
-        self.next_refresh_at = time.time() + self.settings.refresh_seconds()
+        self.next_refresh_at = now + self.settings.refresh_seconds()
         self._update_status_ui()
         self._broadcast()
         self._handle_notifications()
+        if self._force_refresh:
+            # The PC woke while an old request was still in flight. Check once
+            # more with fresh data before clearing the away marker.
+            self._force_refresh = False
+            self.next_refresh_at = time.time() + 0.1
+        else:
+            self._away_since = 0.0
 
     def _cache_ok(self, cached) -> bool:
         """Only reuse a cache that belongs to the same place."""
@@ -784,18 +950,36 @@ class WeatherApp(tk.Tk):
                 pass
 
     def _place_today(self, key: str = "") -> str:
-        """Today at the place, from its weather offset when the data is ready."""
+        """Today at the place, from its time zone or a cached UTC offset."""
         key = key or self.settings.place_key(self.settings.place)
+        place = next((p for p in self.settings.places
+                      if self.settings.place_key(p) == key), None)
+        tz_name = str((place or {}).get("timezone") or "").strip()
+        if tz_name and tz_name.lower() != "auto":
+            try:
+                from zoneinfo import ZoneInfo
+                return datetime.now(ZoneInfo(tz_name)).date().isoformat()
+            except Exception:
+                pass
         data = (self.place_data or {}).get(key) or {}
         weather = data.get("weather")
         if not weather and key == self.settings.place_key(self.settings.place):
             weather = self.weather
-        if not isinstance(weather, dict) or weather.get("utc_offset") is None:
+        offset = None
+        if isinstance(weather, dict) and weather.get("utc_offset") is not None:
+            try:
+                offset = int(weather.get("utc_offset") or 0)
+            except (TypeError, ValueError):
+                offset = None
+        if offset is None:
+            cached = (self.settings.get("place_utc_offsets", {}) or {}).get(key) or {}
+            try:
+                if cached.get("offset") is not None and time.time() - float(cached.get("saved") or 0) < 180 * 86400:
+                    offset = int(cached["offset"])
+            except (TypeError, ValueError):
+                offset = None
+        if offset is None:
             return datetime.now().date().isoformat()
-        try:
-            offset = int(weather.get("utc_offset") or 0)
-        except (TypeError, ValueError):
-            offset = 0
         return (datetime.now(timezone.utc) + timedelta(seconds=offset)).date().isoformat()
 
     def start_travel(self, key: str, days: int = 7):
@@ -840,74 +1024,281 @@ class WeatherApp(tk.Tk):
             self.end_travel(auto=True)
 
     # ------------------------------------------------------------------ notifications
+    @staticmethod
+    def _advice_line(alert) -> str:
+        text = (getattr(alert, "instruction", "") or "").strip()
+        if not text:
+            return ""
+        lines = [line.strip() for line in text.splitlines() if line.strip()]
+        for line in lines:
+            low = line.lower().rstrip(":")
+            if low in ("handlungsempfehlungen", "what to do", "instructions", "instruction"):
+                continue
+            if line.endswith(":"):
+                continue
+            return truncate(line, 140)
+        return truncate(lines[-1], 140) if lines else ""
+
+    def _toast_payload(self, alerts, delayed=False):
+        top = alerts[0]
+        if len(alerts) == 1:
+            title = (f"{top.title} — {theme.SEVERITY_LABEL.get(top.severity, '')}"
+                     + (f" · {top.place}" if top.place else ""))
+            body = top.headline or top.description or "Open the app for details."
+            advice = self._advice_line(top)
+            if advice:
+                body = f"{body} · {i18n.t('alerts.what_to_do')}: {advice}"
+        else:
+            places = {a.place for a in alerts if a.place}
+            suffix = f" · {next(iter(places))}" if len(places) == 1 else ""
+            title = i18n.t("alerts.grouped_title", count=len(alerts)) + suffix
+            lines = []
+            for alert in alerts[:3]:
+                line = f"• {alert.title} · {theme.SEVERITY_LABEL.get(alert.severity, '')}"
+                if alert.place and len(places) > 1:
+                    line += f" · {alert.place}"
+                lines.append(line)
+            body = "\n".join(lines)
+            advice = self._advice_line(top)
+            if advice:
+                body += f"\n{i18n.t('alerts.what_to_do')}: {advice}"
+        if delayed:
+            title = i18n.t("alerts.delayed_prefix", title=title)
+        return title[:190], body[:360], top.severity
+
     def _handle_notifications(self):
         if self.shell is None:
+            self._pending_toasts.clear()
             self._log_notification_decisions(set(), forced="off")
             return
         if not self.settings.get("notifications", True):
+            self._pending_toasts.clear()
             self._log_notification_decisions(set(), forced="off")
             return
-        fresh = filter_for_notifications(self.alerts, self.settings)[:3]
-        sent = {alert.signature() for alert in fresh}
-        if not fresh:
-            self._log_notification_decisions(set())
+        now = time.time()
+        if float(self.settings.get("snooze_until", 0) or 0) > now:
+            self._pending_toasts.clear()
+        # Alerts that ended while a retry was waiting must not pop up later.
+        active = {alert.signature() for alert in self.alerts}
+        for sig in list(self._pending_toasts):
+            if sig not in active:
+                self._pending_toasts.pop(sig, None)
+        candidates = filter_for_notifications(self.alerts, self.settings)
+        fresh = []
+        for alert in candidates:
+            sig = alert.signature()
+            if sig in self._pending_toasts:
+                continue
+            if float(self._failed_until.get(sig, 0) or 0) > now:
+                continue
+            fresh.append(alert)
+        room = max(0, 3 - len(self._pending_toasts))
+        to_send = fresh[:room]
+        if not to_send:
+            self._log_notification_decisions(set(), pending=set(self._pending_toasts))
+            self._schedule_retry()
             return
-        for alert in fresh:
-            self.settings.mark_seen(alert.signature())
-        self.settings.save()
-        append_history([{
-            "t": int(time.time()), "id": alert.signature(), "title": alert.title,
-            "severity": alert.severity, "source": alert.source,
-            "place": alert.place, "category": alert.category,
-        } for alert in fresh])
-        top = fresh[0]
+        top = to_send[0]
         try:
             if self.overlay is not None and self.overlay.winfo_exists():
                 self.overlay.show(top, on_click=lambda a=top: self.go_to("alerts"))
         except Exception:
             pass
-        payload = [
-            (f"{a.title} — {theme.SEVERITY_LABEL.get(a.severity, '')}"
-             + (f" · {a.place}" if a.place else ""),
-             a.headline or a.description or "Open the app for details.",
-             a.link or "https://open-meteo.com", a.severity)
-            for a in fresh
-        ]
-
-        def send_toasts():
-            for title, body, link, severity in payload:
-                try:
-                    toasts.show_toast(title, body, link=link, severity=severity, actions=True)
-                except Exception:
-                    pass
-
-        threading.Thread(target=send_toasts, daemon=True).start()
+        sigs = [alert.signature() for alert in to_send]
+        for alert in to_send:
+            sig = alert.signature()
+            if sig not in self._pending_toasts:
+                self._pending_toasts[sig] = {"alert": alert, "tries": 0,
+                                             "next_at": 0.0, "sending": False}
+        self._log_notification_decisions(set(), pending=set(self._pending_toasts))
         try:
             toasts.flash_window(self.winfo_id())
         except Exception:
             pass
         quiet = in_quiet_hours(self.settings)
-        if not quiet or top.rank >= 3:
+        if self._sound_allowed(top) and (not quiet or top.rank >= 3):
             self.play_alert_sound(top.sound)
-        self._speak_alerts(fresh)
-        self._log_notification_decisions(sent)
+        self._speak_alerts(to_send)
+        self._send_group(sigs)
 
-    def _log_notification_decisions(self, sent: set[str], forced: str = "") -> None:
+    def _sound_allowed(self, alert) -> bool:
+        level = str(self.settings.get("sound_min_severity", "severe") or "severe")
+        floor = {"all": 0, "severe": 2, "extreme": 3}.get(level, 2)
+        return alert.rank >= floor
+
+    def _send_group(self, sigs):
+        entries = []
+        for sig in sigs:
+            entry = self._pending_toasts.get(sig)
+            if entry is not None and not entry.get("sending"):
+                entries.append((sig, entry))
+        if not entries:
+            return
+        alerts = [entry["alert"] for _sig, entry in entries]
+        delayed = any(bool(a.extra.get("delayed")) for a in alerts)
+        title, body, severity = self._toast_payload(alerts, delayed=delayed)
+        tries = {}
+        for sig, entry in entries:
+            entry["tries"] = int(entry.get("tries") or 0) + 1
+            entry["sending"] = True
+            entry["next_at"] = 0.0
+            tries[sig] = entry["tries"]
+        sent_sigs = [sig for sig, _entry in entries]
+
+        def work():
+            try:
+                ok, detail = toasts.show_alert_toast(title, body, severity)
+            except Exception as exc:
+                ok, detail = False, str(exc)
+            self.queue.put(("delivery", 0, {
+                "sigs": sent_sigs, "tries": tries, "ok": bool(ok),
+                "error": "" if ok else (detail or "Windows did not accept the notification"),
+                "delayed": delayed,
+            }))
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def _schedule_retry(self):
+        try:
+            if self._retry_job:
+                self.after_cancel(self._retry_job)
+        except Exception:
+            pass
+        self._retry_job = None
+        times = [float(entry.get("next_at") or 0) for entry in self._pending_toasts.values()
+                 if not entry.get("sending")]
+        if not times:
+            return
+        delay = max(0.05, min(times) - time.time())
+        try:
+            self._retry_job = self.after(int(delay * 1000), self._retry_pending)
+        except Exception:
+            self._retry_job = None
+
+    def _retry_pending(self):
+        self._retry_job = None
+        now = time.time()
+        active = {alert.signature() for alert in self.alerts}
+        for sig in list(self._pending_toasts):
+            if sig not in active:
+                self._pending_toasts.pop(sig, None)
+        due = [sig for sig, entry in self._pending_toasts.items()
+               if not entry.get("sending") and float(entry.get("next_at") or 0) <= now + 0.001]
+        if due:
+            self._send_group(due[:3])
+        self._schedule_retry()
+
+    def _delivery_failure_map(self, now: float) -> dict:
+        failed = {}
+        for sig, until in self._failed_until.items():
+            if float(until or 0) > now:
+                failed[sig] = (self._failed_errors.get(sig)
+                               or "Windows did not accept the notification")
+        for sig, entry in self._pending_toasts.items():
+            if entry.get("error"):
+                failed[sig] = str(entry.get("error"))
+        return failed
+
+    def _on_delivery_result(self, payload):
+        sigs = list(payload.get("sigs") or [])
+        ok = bool(payload.get("ok"))
+        error = str(payload.get("error") or "")
+        tries = payload.get("tries") or {}
+        if ok:
+            now = time.time()
+            previous_cooldowns = dict(self.settings.get("alert_cooldowns", {}) or {})
+            cooldowns = dict(previous_cooldowns)
+            rows = []
+            for sig in sigs:
+                entry = self._pending_toasts.pop(sig, None)
+                if entry is None:
+                    continue
+                alert = entry["alert"]
+                self.settings.mark_seen(sig)
+                self._failed_until.pop(sig, None)
+                self._failed_errors.pop(sig, None)
+                key = f"{alert.extra.get('place_key', '')}|{alert.category}"
+                cooldowns[key] = int(now)
+                rows.append({
+                    "t": int(now), "id": sig, "title": alert.title,
+                    "severity": alert.severity, "source": alert.source,
+                    "place": alert.place or "", "category": alert.category,
+                    "delayed": bool(alert.extra.get("delayed")),
+                    "delay_seconds": int(alert.extra.get("delay_seconds") or 0),
+                })
+            self.settings.set("alert_cooldowns", cooldowns)
+            self.settings.save()
+            append_history(rows)
+            self._log_notification_decisions(
+                set(sigs), pending=set(self._pending_toasts),
+                failed=self._delivery_failure_map(now), cooldowns=previous_cooldowns)
+            return
+        now = time.time()
+        retry = []
+        failed_alerts = []
+        for sig in sigs:
+            entry = self._pending_toasts.get(sig)
+            if entry is None:
+                continue
+            entry["sending"] = False
+            entry["error"] = error
+            failed_alerts.append(entry["alert"])
+            attempt = int(tries.get(sig) or entry.get("tries") or 1)
+            if attempt >= 3:
+                self._pending_toasts.pop(sig, None)
+                self._failed_until[sig] = now + 900.0
+                self._failed_errors[sig] = error
+            else:
+                index = min(max(0, attempt - 1), len(self._toast_retry_delays) - 1)
+                entry["next_at"] = now + float(self._toast_retry_delays[index])
+                retry.append(sig)
+        failed = self._delivery_failure_map(now)
+        for sig in sigs:
+            if sig in self._pending_toasts or sig in self._failed_until:
+                failed.setdefault(sig, error)
+        self._log_notification_decisions(set(), pending=set(self._pending_toasts), failed=failed)
+        if retry:
+            self._schedule_retry()
+        elif failed_alerts:
+            # Final failure: keep the alert unread and show it in the app again.
+            top = failed_alerts[0]
+            try:
+                if self.overlay is not None and self.overlay.winfo_exists():
+                    self.overlay.show(top, on_click=lambda a=top: self.go_to("alerts"))
+                toasts.flash_window(self.winfo_id())
+            except Exception:
+                pass
+
+    def _log_notification_decisions(self, sent: set[str], forced: str = "",
+                                     pending: set[str] | None = None,
+                                     failed: dict | None = None,
+                                     cooldowns: dict | None = None) -> None:
         """Save one reason for each active alert, after the send limit is known."""
         try:
+            pending = pending or set()
+            failed = failed or {}
             rows = []
-            for item in explain_notifications(self.alerts, self.settings):
+            for item in explain_notifications(self.alerts, self.settings, cooldowns=cooldowns):
                 alert = item["alert"]
+                sig = alert.signature()
                 reason = forced or item["reason"]
-                if not forced and alert.signature() in sent:
+                if not forced and sig in failed:
+                    reason = "failed"
+                elif not forced and sig in sent:
                     reason = "sent"
+                elif not forced and sig in pending:
+                    reason = "pending"
                 elif not forced and reason == "sent":
                     reason = "limit"
-                rows.append({
-                    "id": alert.signature(), "title": alert.title,
+                row = {
+                    "id": sig, "title": alert.title,
                     "place": alert.place or "", "reason": reason,
                     "severity": alert.severity, "t": int(time.time()),
-                })
+                    "delayed": bool(alert.extra.get("delayed")),
+                }
+                if sig in failed:
+                    row["error"] = str(failed[sig] or "")[:160]
+                rows.append(row)
             append_notification_log(rows)
         except Exception:
             pass
@@ -962,9 +1353,22 @@ class WeatherApp(tk.Tk):
         if self.mini is not None:
             self.mini.refresh()
 
+    def _clear_pending_toasts(self):
+        self._pending_toasts.clear()
+        self._failed_until.clear()
+        self._failed_errors.clear()
+        if self._retry_job:
+            try:
+                self.after_cancel(self._retry_job)
+            except Exception:
+                pass
+            self._retry_job = None
+
     def snooze(self, seconds=3600):
         self.settings.set("snooze_until", time.time() + seconds)
         self.settings.save()
+        self._clear_pending_toasts()
+        self._log_notification_decisions(set())
         try:
             toasts.show_toast("Alerts snoozed", f"No alert sounds or toasts for {seconds // 60} minutes.")
         except Exception:
@@ -1089,6 +1493,7 @@ class WeatherApp(tk.Tk):
         if kind in ("open", "settings", "radar", "health", "alerts"):
             self.show_main()
         if kind == "open":
+            self._update_clock()
             return
         if kind == "settings":
             self.go_to("settings")
@@ -1179,10 +1584,20 @@ class WeatherApp(tk.Tk):
             return
         self._poll_tray()
         self._check_travel()
+        now = time.time()
+        last_tick = getattr(self, "_last_tick_at", now)
+        if now - last_tick > 90:
+            # The PC slept, hibernated, or the UI thread was blocked. Refresh now
+            # and keep the gap so new alerts and ended alerts can be labelled.
+            if not self._away_since:
+                self._away_since = last_tick
+            if self.busy:
+                self._force_refresh = True
+            self.next_refresh_at = min(self.next_refresh_at, now)
+        self._last_tick_at = now
         if self.shell is None or getattr(self, "ring", None) is None:
             self._tick_job = self.after(1000, self._tick)
             return
-        now = time.time()
         remaining = self.next_refresh_at - now
         total = max(1, self.settings.refresh_seconds())
         if self.paused:
@@ -1268,9 +1683,11 @@ class WeatherApp(tk.Tk):
         self.settings.set_place(place)
         self.settings.save()
         self.sound_player_stop()
+        self._clear_pending_toasts()
         self.weather = None
         self.alerts = []
         self.place_data = {}
+        self.official_coverage = None
         self.confidence = None
         self.climate = None
         self.climate_key = ""

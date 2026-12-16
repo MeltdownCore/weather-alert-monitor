@@ -56,8 +56,8 @@ class LineMini(tk.Canvas):
             return
         pairs = [(t, v) for t, v in zip(self.times, self.values)
                  if isinstance(v, (int, float))]
-        if len(pairs) < 2:
-            self.create_text(w / 2, h / 2, text="No forecast data", font=theme.font(8),
+        if len(pairs) < 2 or not any(v > 0 for _t, v in pairs):
+            self.create_text(w / 2, h / 2, text=i18n.t("health.no_data"), font=theme.font(8),
                              fill=theme.MUTED_DIM)
             return
         values = [v for _t, v in pairs]
@@ -267,24 +267,45 @@ class HealthPage(tk.Frame):
 
     def _show_air(self, air) -> None:
         cur = (air or {}).get("current") or {}
+        unavailable = (not air) or bool(air.get("unavailable"))
+        stale = bool(air and air.get("stale"))
+        note = ""
+        note_color = theme.WARN
+        if unavailable and not stale:
+            self.aqi_value.config(text="—", fg=theme.MUTED)
+            self.aqi_label.config(text=i18n.t("health.no_data"), fg=theme.MUTED)
+            self.aqi_badge.config(text=i18n.t("health.no_data").upper(), fg=theme.MUTED)
+            self.us_aqi.config(text="—")
+            for widget in (self.pm25, self.pm10, self.ozone):
+                widget.config(text="—")
+            self.air_note.config(text=i18n.t("health.no_air"), fg=theme.WARN)
+            self.aqi_advice.config(text="")
+            self.air_chart.set_data([], [])
+            return
         eu = cur.get("european_aqi")
         us = cur.get("us_aqi")
-        value = eu if isinstance(eu, (int, float)) else us
-        word, color = theme.aqi_label(value)
-        self.aqi_value.config(text=f"{value:.0f}" if isinstance(value, (int, float)) else "—",
-                              fg=color)
-        self.aqi_label.config(text=word, fg=color)
-        self.aqi_badge.config(text=word.upper(), fg=color)
-        self.us_aqi.config(text=f"{us:.0f}" if isinstance(us, (int, float)) else "—")
+        value = eu if isinstance(eu, (int, float)) and eu > 0 else (us if isinstance(us, (int, float)) and us > 0 else None)
+        if value is None:
+            self.aqi_value.config(text="—", fg=theme.MUTED)
+            self.aqi_label.config(text=i18n.t("health.no_data"), fg=theme.MUTED)
+            self.aqi_badge.config(text=i18n.t("health.no_data").upper(), fg=theme.MUTED)
+        else:
+            word, color = theme.aqi_label(value)
+            self.aqi_value.config(text=f"{value:.0f}", fg=color)
+            self.aqi_label.config(text=word, fg=color)
+            self.aqi_badge.config(text=word.upper(), fg=color)
+        self.us_aqi.config(text=f"{us:.0f}" if isinstance(us, (int, float)) and us > 0 else "—")
         for widget, key, unit in ((self.pm25, "pm2_5", "µg/m³"),
                                   (self.pm10, "pm10", "µg/m³"),
                                   (self.ozone, "ozone", "µg/m³")):
             val = cur.get(key)
-            widget.config(text=f"{val:.1f} {unit}" if isinstance(val, (int, float)) else "—")
-        self.air_note.config(text="" if air else i18n.t("health.no_air"))
-        if not air:
-            self.aqi_advice.config(text="")
-            return
+            widget.config(text=f"{val:.1f} {unit}" if isinstance(val, (int, float)) and val > 0 else "—")
+        if stale:
+            seconds = air.get("stale_seconds") or 0
+            age = human_time_ago(max(0, float(seconds)))
+            note = i18n.t("health.stale_air", age=age)
+            note_color = theme.WARN
+        self.air_note.config(text=note, fg=note_color)
         if value is None:
             advice = ""
         elif value <= 20:
@@ -304,7 +325,7 @@ class HealthPage(tk.Frame):
         hourly = (air or {}).get("hourly") or {}
         times = hourly.get("time") or []
         values = hourly.get("european_aqi") or []
-        if not any(isinstance(v, (int, float)) for v in values):
+        if not any(isinstance(v, (int, float)) and v > 0 for v in values):
             values = hourly.get("us_aqi") or []
         start = 0
         now = getattr(self, "_now_key", "")
