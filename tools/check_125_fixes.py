@@ -52,6 +52,8 @@ settings_path.write_text(json.dumps({
 }, indent=2), encoding="utf-8")
 
 app = WeatherApp(settings_path=settings_path, demo=True)
+# Keep the demo refresh from replacing the test alerts during the checks.
+app.paused = True
 app.update_idletasks()
 app.update()
 time.sleep(0.5)
