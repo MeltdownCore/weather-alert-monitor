@@ -278,6 +278,8 @@ real_download = updater.download_asset
 
 def fake_download(asset, dest, progress=None):
     dest = Path(dest)
+    # The real downloader creates its folder on a fresh data folder too.
+    dest.parent.mkdir(parents=True, exist_ok=True)
     dest.write_text("f" * 64 + "  WeatherAlertMonitor.exe\n", encoding="utf-8")
     return dest
 
