@@ -94,8 +94,9 @@ proc = subprocess.run([sys.executable, "-c", probe], cwd=str(ROOT), env=env,
 lines = [line.strip() for line in proc.stdout.splitlines() if line.strip()]
 check("main_dev imports cleanly", proc.returncode == 0, proc.stderr[-300:])
 check("dev copy uses its own data folder",
-      len(lines) >= 1 and Path(lines[0]) == (BASE / "fake_local" / "WeatherAlertMonitorDev").resolve(),
-      lines[:1])
+      len(lines) >= 1 and Path(lines[0]).resolve()
+      == (BASE / "fake_local" / "WeatherAlertMonitorDev").resolve(),
+      (lines[:1], str((BASE / "fake_local" / "WeatherAlertMonitorDev").resolve())))
 check("dev copy uses its own autostart task and value",
       len(lines) >= 3 and lines[1] == "WeatherAlertMonitorDev"
       and lines[2] == "WeatherAlertMonitorDev", lines[1:3])
