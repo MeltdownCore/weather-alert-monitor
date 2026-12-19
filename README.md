@@ -151,6 +151,18 @@ contrast. You can also build a custom theme with your own colours and corners.
 | --- | --- |
 | ![Tone picker](docs/screenshots/tone-picker.png) | ![Mini window](docs/screenshots/mini-window.png) |
 
+| What's new | Data and privacy |
+| --- | --- |
+| ![What's new with the trailer link](docs/screenshots/whats-new.png) | ![Data and privacy with Copy diagnostics](docs/screenshots/settings-about.png) |
+
+| Portuguese | Italian |
+| --- | --- |
+| ![Settings in Portuguese](docs/screenshots/language-portuguese.png) | ![Settings in Italian](docs/screenshots/language-italian.png) |
+
+| Dutch | Polish |
+| --- | --- |
+| ![Settings in Dutch](docs/screenshots/language-dutch.png) | ![Settings in Polish](docs/screenshots/language-polish.png) |
+
 More images are in [docs/screenshots](docs/screenshots).
 
 ## Keyboard shortcuts
