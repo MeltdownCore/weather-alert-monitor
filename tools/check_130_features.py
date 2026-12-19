@@ -64,8 +64,10 @@ paris = {"name": "Paris", "country_code": "FR", "country": "France", "lat": 48.8
 cov = official.coverage(berlin)
 check("Germany lists DWD", cov["official"] and any("DWD" in n for n in cov["feeds"]), cov)
 check("Germany lists the DWD feed id", cov.get("feed_ids") == ["dwd"], cov)
-check("France has no feed yet", not official.coverage(paris)["official"])
-check("France fetch is empty", official.fetch_for_place(paris) == [])
+check("France lists MeteoAlarm", "meteoalarm" in official.coverage(paris).get("feed_ids", []))
+tokyo = {"name": "Tokyo", "country_code": "JP", "country": "Japan", "lat": 35.68, "lon": 139.69}
+check("Japan has no feed yet", not official.coverage(tokyo)["official"])
+check("Japan fetch is empty", official.fetch_for_place(tokyo) == [])
 
 future = (datetime.now(timezone.utc) + timedelta(hours=3)).isoformat()
 past = (datetime.now(timezone.utc) - timedelta(hours=3)).isoformat()

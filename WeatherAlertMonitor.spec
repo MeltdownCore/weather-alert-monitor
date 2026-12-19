@@ -9,8 +9,8 @@ EXCLUDES = [
     "multiprocessing.pool", "concurrent.futures.process", "sqlite3",
     "xmlrpc", "ftplib", "distutils", "ensurepip", "venv", "turtle",
     "pdb", "profile", "cProfile", "pstats", "trace", "curses",
-    "tarfile", "gzip", "bz2", "lzma", "_bz2", "_lzma",
-    "statistics", "xml", "pyexpat", "_elementtree",
+    "tarfile", "bz2", "lzma", "_bz2", "_lzma",
+    "statistics",
     # PIL: keep only the core drawing, PNG and Tk modules the app uses.
     "PIL.AvifImagePlugin", "PIL.BlpImagePlugin", "PIL.BmpImagePlugin",
     "PIL.BufrStubImagePlugin", "PIL.CurImagePlugin", "PIL.DcxImagePlugin",

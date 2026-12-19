@@ -75,7 +75,7 @@ class AlertCard(tk.Frame):
                          fg=theme.TEXT_SOFT, bg=self.bg, anchor="w", justify="left", wraplength=760)
             l.pack(anchor="w", pady=(0, 6))
             self.detail_frames.append(l)
-        link = tk.Label(pad, text="Open official source ↗", font=theme.font(8, "bold"),
+        link = tk.Label(pad, text=i18n.t("alerts.open_source"), font=theme.font(8, "bold"),
                         fg=theme.ACCENT, bg=self.bg, cursor="hand2")
         link.pack(anchor="w")
         link.bind("<Button-1>", lambda e: self._open_link())
@@ -92,7 +92,7 @@ class AlertCard(tk.Frame):
         self.expanded = not self.expanded
         if self.expanded:
             self.body.pack(fill="x")
-            self.more.set_text("Hide")
+            self.more.set_text(i18n.t("alerts.hide"))
         else:
             self.body.pack_forget()
             self.more.set_text(i18n.t("alerts.details"))
@@ -117,7 +117,7 @@ class AlertsPage(tk.Frame):
         head = tk.Frame(self, bg=theme.BG)
         head.grid(row=0, column=0, sticky="ew", pady=(0, 10))
         label(head, i18n.t("alerts.active"), 16, "bold", theme.TEXT).pack(side="left")
-        self.count_chip = Chip(head, "0 alerts", theme.MUTED, bg=theme.BG)
+        self.count_chip = Chip(head, i18n.count_text(0), theme.MUTED, bg=theme.BG)
         self.count_chip.pack(side="left", padx=10)
         self.test_btn = PillButton(head, i18n.t("alerts.test"), command=self._test_toast,
                                    variant="ghost", icon="bell", height=34, font=theme.font(8, "bold"))
@@ -222,7 +222,7 @@ class AlertsPage(tk.Frame):
             alerts = [a for a in alerts if not a.derived]
         elif self.filter == "forecast":
             alerts = [a for a in alerts if a.derived]
-        self.count_chip.set(f"{len(alerts)} alert{'s' if len(alerts) != 1 else ''}",
+        self.count_chip.set(i18n.count_text(len(alerts)),
                             theme.EXTREME if alerts else theme.OK)
         self._render_missed()
         if not alerts:
@@ -308,9 +308,10 @@ class AlertsPage(tk.Frame):
         place = self.app.settings.place.get("name", "your area")
         label(body, i18n.t("alerts.all_clear_note", place=place), 9, fg=theme.MUTED,
               bg=holder.fill).pack(anchor="w")
-        label(body, "The monitor checks official warning services and the forecast every "
-                    f"{self.app.settings.get('refresh_minutes', 5)} minutes.", 9, fg=theme.MUTED_DIM,
-              bg=holder.fill, wraplength=700, justify="left").pack(anchor="w", pady=(6, 0))
+        label(body, i18n.t("alerts.monitor_note",
+                           minutes=self.app.settings.get("refresh_minutes", 5)), 9,
+              fg=theme.MUTED_DIM, bg=holder.fill, wraplength=700,
+              justify="left").pack(anchor="w", pady=(6, 0))
         self.cards.append(holder)
 
     def _render_notify_log(self):
@@ -379,10 +380,15 @@ class AlertsPage(tk.Frame):
         if parts:
             label(holder.body, " · ".join(parts), 8, fg=theme.ACCENT2, bg=holder.fill,
                   justify="left", wraplength=760).pack(anchor="w", pady=(3, 6))
+        label(holder.body, i18n.t("alerts.diary_source_note"), 7, fg=theme.MUTED_DIM,
+              bg=holder.fill, justify="left", wraplength=760).pack(anchor="w", pady=(0, 4))
         for row in rows:
             line = tk.Frame(holder.body, bg=holder.fill)
             line.pack(fill="x", pady=1)
-            label(line, str(row.get("date") or "—"), 8, fg=theme.TEXT_SOFT,
+            date_text = str(row.get("date") or "—")
+            if row.get("source") == "station":
+                date_text += " · " + i18n.t("alerts.diary_station")
+            label(line, date_text, 8, fg=theme.TEXT_SOFT,
                   bg=holder.fill).pack(side="left")
             hi = row.get("tmax")
             lo = row.get("tmin")
@@ -392,19 +398,23 @@ class AlertsPage(tk.Frame):
             rain = row.get("rain")
             label(line, f"{rain:.1f} mm" if isinstance(rain, (int, float)) else "—", 8,
                   fg=theme.ACCENT, bg=holder.fill).pack(side="left", padx=(18, 0))
-            label(line, i18n.t("alerts.diary_alerts", count=int(row.get("alerts") or 0)), 8,
+            alert_count = int(row.get("alerts") or 0)
+            alert_text = (i18n.t("alerts.diary_alert_one") if alert_count == 1
+                          else i18n.t("alerts.diary_alerts", count=alert_count))
+            label(line, alert_text, 8,
                   fg=theme.MUTED_DIM, bg=holder.fill).pack(side="right")
         self.cards.append(holder)
 
     def _export_diary(self):
         path = filedialog.asksaveasfilename(
             parent=self, title=i18n.t("alerts.export_diary"), defaultextension=".csv",
-            initialfile="weather-diary.csv", filetypes=[("CSV", "*.csv"), ("All files", "*.*")])
+            initialfile="weather-diary.csv", filetypes=[("CSV", "*.csv"),
+                                                        (i18n.t("common.all_files"), "*.*")])
         if not path:
             return
         try:
             count = diary.export_csv(path)
-            toasts.show_toast("Weather diary saved",
+            toasts.show_toast(i18n.t("alerts.diary"),
                               i18n.t("alerts.diary_saved", count=count))
         except OSError as exc:
-            toasts.show_toast("Weather diary", str(exc))
+            toasts.show_toast(i18n.t("alerts.diary"), str(exc))

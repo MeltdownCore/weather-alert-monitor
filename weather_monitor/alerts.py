@@ -95,13 +95,15 @@ def categorize(event: str, description: str = "") -> str:
         return "hurricane"
     if "ice" in text or "freezing rain" in text or "sleet" in text:
         return "ice"
-    if any(w in text for w in ("snow", "blizzard", "winter storm", "winter weather", "snowfall")):
+    if any(w in text for w in ("snow", "blizzard", "winter storm", "winter weather", "snowfall",
+                               "avalanche")):
         return "snow"
     if "fog" in text or "visibility" in text:
         return "fog"
-    if "heat" in text or "hot" in text:
+    if any(w in text for w in ("heat", "hot", "high temperature", "high-temperature")):
         return "heat"
-    if any(w in text for w in ("cold", "freeze", "frost", "chill")):
+    if any(w in text for w in ("cold", "freeze", "frost", "chill", "low temperature",
+                               "low-temperature")):
         return "cold"
     if "wind" in text or "gale" in text:
         return "wind"
@@ -207,6 +209,59 @@ def from_dwd(raw: dict) -> Alert:
         link=raw.get("link") or "https://www.dwd.de/DE/wetter/warnungen_aktuell/warnanwendung_node.html",
         sound=sound_for(category),
         derived=False,
+        icon=CATEGORY_META.get(category, CATEGORY_META["other"])[1],
+    )
+
+
+def from_meteoalarm(raw: dict) -> Alert:
+    """Official MeteoAlarm warning from a European national weather service."""
+    event = (raw.get("event") or "Weather warning").strip()
+    area = raw.get("area") or ""
+    severity = str(raw.get("severity") or "moderate").lower()
+    if severity not in SEVERITY_RANK:
+        severity = "moderate"
+    category = categorize(event)
+    return Alert(
+        id=raw.get("id") or f"meteoalarm-{category}-{event}",
+        title=event,
+        category=category,
+        severity=severity,
+        source="MeteoAlarm (Europe)",
+        headline=raw.get("headline") or (f"{event} - {area}" if area else event),
+        description=raw.get("description") or (f"{event}. {area}." if area else event),
+        instruction=raw.get("instruction") or "",
+        area=area,
+        onset=raw.get("onset") or "",
+        ends=raw.get("ends") or "",
+        link=raw.get("link") or "https://meteoalarm.org",
+        derived=False,
+        sound=sound_for(category),
+        icon=CATEGORY_META.get(category, CATEGORY_META["other"])[1],
+    )
+
+
+def from_bom(raw: dict) -> Alert:
+    """Official Australian Bureau of Meteorology state warning."""
+    event = (raw.get("event") or "Weather warning").strip()
+    severity = str(raw.get("severity") or "moderate").lower()
+    if severity not in SEVERITY_RANK:
+        severity = "moderate"
+    category = categorize(event, raw.get("description") or "")
+    return Alert(
+        id=raw.get("id") or f"bom-{category}-{event}",
+        title=event,
+        category=category,
+        severity=severity,
+        source="Bureau of Meteorology (Australia)",
+        headline=raw.get("headline") or event,
+        description=raw.get("description") or event,
+        instruction=raw.get("instruction") or "",
+        area=raw.get("area") or "Australia",
+        onset=raw.get("onset") or "",
+        ends=raw.get("ends") or "",
+        link=raw.get("link") or "https://www.bom.gov.au/weather-and-climate/warnings-and-alerts",
+        derived=False,
+        sound=sound_for(category),
         icon=CATEGORY_META.get(category, CATEGORY_META["other"])[1],
     )
 
@@ -690,6 +745,10 @@ def build_alerts(weather: dict | None, place: dict, nws: list | None = None,
             feed = str(raw.get("feed") or "").lower()
             if feed == "dwd":
                 alerts.append(from_dwd(raw))
+            elif feed == "meteoalarm":
+                alerts.append(from_meteoalarm(raw))
+            elif feed == "bom":
+                alerts.append(from_bom(raw))
         except Exception:
             continue
     for raw in gdacs or []:

@@ -3,6 +3,38 @@
 All notable changes to Weather Alert Monitor are listed here.
 The format follows Keep a Changelog, and the version numbers follow Semantic Versioning.
 
+## Unreleased
+
+### Added
+- **Official MeteoAlarm warnings for 38 European countries.** Places in these countries now get official MeteoAlarm warnings from the public Atom feeds. Region polygons and other region code aliases are matched to the place coordinates. Germany keeps the DWD feed.
+- **Official Australian Bureau of Meteorology warnings.** Places in Australia get the state or territory warnings from the public BOM RSS feeds. The feeds are state-wide; the app estimates severity from the warning title because the feeds have no severity field.
+- **Measured station values in the weather diary.** After a day ends, the app replaces the forecast values for that day with measured daily values from the nearest Meteostat station within 250 km. The diary entries and CSV export show the source and station name; days without station data stay marked as forecast. Meteostat data is CC BY 4.0.
+- **Local diagnostics.** A local log (`logs\diagnostics.log`) records errors, refresh results and feed status. **Settings → About → Copy diagnostics** copies a report with the app version, feed status and recent log lines. The report has no place names or coordinates and is never uploaded.
+- **Trailer link in the app.** The What's new page has a **Watch the trailer** link to the YouTube video.
+- **Portuguese, Italian, Dutch and Polish interface.** The interface now has eight languages, and the language picker is a menu in Settings → Appearance.
+- **More translated labels.** Secondary labels on the alerts page, settings subtitles, place search messages and diary export labels now follow the selected language.
+- **Automated releases.** Pushing a `v*` tag starts a GitHub Actions workflow that checks the version, runs the offline checks, builds the exe and `SHA256SUMS.txt`, and creates the GitHub release with notes and the trailer link.
+- **Repository social preview image.** `docs/social-preview.png` is ready to upload in GitHub settings.
+- **Developer copy.** `WeatherAlertMonitorDev.exe` and the Director window make it possible to record videos and try scenes without real alerts. See `docs/DEVELOPER_COPY.md`.
+
+### Changed
+- The weather diary CSV export has two new columns: `source` and `station`.
+- The weather diary record labels no longer say "forecast" when a station record is shown.
+- The PyInstaller specs bundle XML and gzip support for the MeteoAlarm, BOM and Meteostat feeds.
+- The offline checks workflow runs the new follow-up checks and the developer-copy checks.
+
+### Fixed
+- **The tray refresh tick now schedules its next run before it does work.** This closes a short window where the scheduled job could appear empty during a refresh on a slow machine.
+- Weather diary entries that already have station values keep them when a later forecast is recorded for the same day.
+- BOM warnings now load with a browser-compatible request agent. Without it, the BOM server returned HTTP 403.
+- MeteoAlarm lookup now checks every region polygon that contains the place, so places inside overlapping regions (for example Paris) match the right region code.
+- The station picker stays within 250 km and prefers stations with a daily record for the date, so a far-away station never stands in for a local one.
+
+### Notes
+- The version stays 1.3.3. The next tagged release includes these changes.
+- Code signing and winget are not part of this change.
+- Social preview upload is a manual GitHub settings step.
+
 ## 1.3.3 - 2026-12-16
 
 ### Changed

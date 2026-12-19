@@ -21,6 +21,8 @@ No account. No API key. No payment. No tracking.
 
 **1.3.3:** Start with Windows now runs the app with administrator permissions after sign-in. Windows asks for approval once when you turn the switch on.
 
+**Since 1.3.3:** official MeteoAlarm warnings for 38 European countries and Bureau of Meteorology warnings for Australia; measured station values in the weather diary from Meteostat; a local diagnostics log with **Copy diagnostics**; the trailer link in the app; Portuguese, Italian, Dutch and Polish; and automated GitHub releases from version tags.
+
 **1.3.2:** toast buttons and toast links now bring the app back from the tray and open the right page.
 
 **1.3.1:** closing the window now asks whether to send the app to the system tray or close it. In the tray the app keeps checking for alerts. Open the window again from the tray icon or by starting the app again.
@@ -47,7 +49,7 @@ No account. No API key. No payment. No tracking.
 - **Toast buttons:** Open radar and Snooze 1 hour.
 - **Daily briefing**, recent alert history, and settings export/import.
 - **Update check**, text sizes from 100% to 150%, a high-contrast theme, and
-  English, Spanish, German and French.
+  English, Spanish, German, French, Portuguese, Italian, Dutch and Polish.
 
 ## Features
 
@@ -55,6 +57,9 @@ No account. No API key. No payment. No tracking.
 
 - Official US National Weather Service warnings.
 - Official German DWD warnings for places in Germany.
+- Official MeteoAlarm warnings for 38 European countries (Germany uses DWD).
+- Official Australian Bureau of Meteorology warnings for the state or territory
+  of the place (state-wide feeds).
 - NOAA Storm Prediction Center Day 1 outlooks for severe storms.
 - Environment and Climate Change Canada alerts.
 - Worldwide cyclones, floods, wildfires and tsunamis from GDACS.
@@ -112,7 +117,9 @@ No account. No API key. No payment. No tracking.
 - Daily briefing at a time you choose.
 - Recent alert history and a notification log.
 - Voice alerts with a voice and speed choice.
-- A weather diary with all-time records and CSV export.
+- A weather diary with all-time records, measured station values after each day
+  ends, and CSV export.
+- A local diagnostics log, and **Copy diagnostics** in Settings → About.
 - Start with Windows through Task Scheduler with administrator permissions
   (highest privileges), so it opens with your other administrator apps. It
   restarts after a failure and does not wake the PC. Windows asks for approval
@@ -208,7 +215,8 @@ the app tells you if it cannot. If a sound does not start, try a standard
 
 ## Languages and accessibility
 
-The interface is available in English, Spanish, German and French. Some
+The interface is available in English, Spanish, German, French, Portuguese,
+Italian, Dutch and Polish. Choose the language in Settings → Appearance. Some
 secondary labels and weather feed text stay in English or in the provider's
 language.
 
@@ -233,6 +241,9 @@ control. Segmented controls also accept the Left and Right arrow keys.
 | US severe-storm outlooks | [NOAA Storm Prediction Center](https://www.spc.noaa.gov/products/outlook/) | Public domain |
 | Canada alerts | [Environment and Climate Change Canada](https://api.weather.gc.ca/) | Free, no key |
 | Germany warnings | [Deutscher Wetterdienst (DWD) WFS](https://maps.dwd.de/geoserver/dwd/ows) | Public domain, no key |
+| Europe warnings (38 countries) | [MeteoAlarm](https://meteoalarm.org) public Atom feeds and region geocodes | Free, no key |
+| Australia warnings | [Bureau of Meteorology](https://www.bom.gov.au/) state RSS feeds | Free, no key |
+| Diary station data | [Meteostat](https://meteostat.net/) | CC BY 4.0, no key |
 | Global disasters | [GDACS](https://www.gdacs.org/) | Free, no key |
 | Automatic location | [ipapi.co](https://ipapi.co/) | Free tier |
 
@@ -277,9 +288,20 @@ libraries. Without network access, the build still works but the exe is larger.
 To sign the exe with a certificate, see
 [Code signing](#code-signing).
 
+Pushing a version tag such as `v1.4.0` starts
+`.github/workflows/release.yml`. The workflow checks that the tag matches
+`config.VERSION`, runs the offline checks, builds the exe and
+`SHA256SUMS.txt`, and publishes a GitHub release with notes from
+`CHANGELOG.md` and the trailer link.
+
+`docs/social-preview.png` is a 1280 × 640 preview image for the repository.
+Upload it in GitHub under **Settings → Social preview**.
+
 Manual desktop checks are in [docs/SMOKE_TEST.md](docs/SMOKE_TEST.md). Automated
 checks run in `.github/workflows/checks.yml`: compile, offline feature checks,
-administrator start checks, delivery checks and the earlier regression checks.
+administrator start checks, delivery checks, the follow-up checks (MeteoAlarm,
+BOM, station data, diagnostics, languages and the release workflow), the
+developer-copy checks and the earlier regression checks.
 
 ## Where settings are stored
 
@@ -288,23 +310,38 @@ administrator start checks, delivery checks and the earlier regression checks.
 - `settings.json` – places, units, refresh time, notification choices, sounds
 - `cache\` – weather cache and map tiles
 - `sounds\` – built-in tones and copies of your alert sounds
-- `logs\` – reserved for diagnostics
+- `logs\diagnostics.log` – local log of errors and refresh results (JSON lines, rotated at 200 KB)
 - `weather_diary.json` – one row per day for the weather diary
 - `notification_log.json` – the latest notification reason for each alert
 - `alert_state.json` – the last check time and active alerts, for sleep and restart catch-up
 - `cache\air.json` – the last good air quality reading (kept up to 24 hours when a fresh reading is not available)
 
-Use **Settings → Data and privacy** to export your settings, import them on
-another PC, or reset the app.
+Use **Settings → About** to export your settings, import them on another PC,
+reset the app, or press **Copy diagnostics**. The diagnostics report has the
+app version, feed status and recent log lines. It has no place names or
+coordinates, and the app does not upload it.
 
 ## Notes and limits
 
 - Radar coverage depends on the radar network near you. Outside radar coverage
   the map still works.
 - Official government alerts are used where a free feed exists (US NWS, US SPC,
-  Canada ECCC, Germany DWD, GDACS). Everywhere else the app derives warnings from the
-  forecast and marks them as **Forecast analysis**. The alerts page says which
-  official service covers the current country.
+  Canada ECCC, Germany DWD, MeteoAlarm for 38 European countries, Australia BOM,
+  GDACS). Everywhere else the app derives warnings from the forecast and marks
+  them as **Forecast analysis**. The alerts page says which official service
+  covers the current country.
+- MeteoAlarm warnings come from the public MeteoAlarm Atom feeds. The app
+  downloads the public region file once per country and keeps it for 30 days.
+  A warning is shown when its region code contains the place. Area text stays in
+  the provider's language.
+- Bureau of Meteorology warnings cover the state or territory of the place, not
+  a smaller area. The BOM RSS feeds have no severity field, so the app estimates
+  the level from the warning title.
+- The weather diary stores forecast values during the day. After the day ends,
+  the app replaces them with measured daily values from the nearest Meteostat
+  station within 250 km. Station data can be missing or arrive one or two days
+  late; if no station data exists, the forecast values stay and are marked as
+  forecast. Meteostat data is CC BY 4.0.
 - A tornado cannot be detected from a forecast. Tornado warnings come from the
   official NWS feed and use your tornado sound when one is active.
 - Pollen data is only available in Europe. Marine data is only available near
@@ -313,7 +350,6 @@ another PC, or reset the app.
   report on screen.
 - Voice alerts use the voices installed in Windows. The default voice works on
   every Windows 10 and 11 PC.
-- The weather diary stores forecast values, not measured station observations.
 - The app checks GitHub for a new release about once a day. You can turn this off
   in Settings. When a newer release exists, Settings shows **Download and
   install**. The app downloads the exe and the release `SHA256SUMS.txt` file,

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import re
 import tkinter as tk
+import webbrowser
 
 from .. import config, i18n, theme
 from . import paint
@@ -61,8 +62,14 @@ class ChangelogPage(tk.Frame):
         draw_icon(badge, "changelog", 27, 27, 22, "#FFFFFF", 1.8)
         label(card.body, config.APP_NAME, 15, "bold", theme.TEXT, bg=card.fill).pack(anchor="w",
                                                                                    padx=70)
-        label(card.body, "Release notes and history", 8, fg=theme.MUTED, bg=card.fill).pack(anchor="w",
+        label(card.body, i18n.t("changelog.subtitle"), 8, fg=theme.MUTED, bg=card.fill).pack(anchor="w",
                                                                                           padx=70)
+        self.trailer_link = tk.Label(card.body, text="▶ " + i18n.t("changelog.trailer"),
+                                     font=theme.font(9, "bold"), fg=theme.ACCENT, bg=card.fill,
+                                     cursor="hand2", anchor="w")
+        self.trailer_link.pack(anchor="w", padx=70, pady=(8, 0))
+        self.trailer_link.bind("<Button-1>", lambda e: self._open_trailer())
+        self.trailer_link.bind("<Return>", lambda e: self._open_trailer())
         self.scroll = ScrollFrame(card.body, bg=card.fill)
         self.scroll.pack(fill="both", expand=True, pady=(16, 0))
         self.fill_color = card.fill
@@ -106,6 +113,12 @@ class ChangelogPage(tk.Frame):
                 label(self.scroll.inner, plain(content), 9, fg=theme.MUTED, bg=self.fill_color,
                       justify="left", wraplength=780).pack(anchor="w", pady=1)
         self.after(200, self.scroll.bind_children_wheel)
+
+    def _open_trailer(self):
+        try:
+            webbrowser.open(config.TRAILER_URL)
+        except Exception:
+            pass
 
     def on_show(self):
         pass

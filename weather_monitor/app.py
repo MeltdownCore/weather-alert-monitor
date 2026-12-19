@@ -10,7 +10,8 @@ import tkinter as tk
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
-from . import api, commands, config, diary, i18n, official, theme, toasts, tray, updater, voice
+from . import (api, commands, config, diagnostics, diary, i18n, official, stations, theme,
+               toasts, tray, updater, voice)
 from .alerts import (build_alerts, explain_notifications, filter_for_notifications,
                      in_quiet_hours)
 from .mini import MiniWindow
@@ -144,9 +145,9 @@ class Sidebar(tk.Frame):
 
         footer = tk.Frame(self, bg=theme.SIDEBAR)
         footer.pack(fill="x", padx=20, pady=14)
-        tk.Label(footer, text="100% free data", font=theme.font(8, "bold"), fg=theme.OK,
+        tk.Label(footer, text=i18n.t("app.free_data"), font=theme.font(8, "bold"), fg=theme.OK,
                  bg=theme.SIDEBAR).pack(anchor="w")
-        tk.Label(footer, text="Open-Meteo · RainViewer\nNWS · SPC · ECCC · DWD · GDACS",
+        tk.Label(footer, text="Open-Meteo · RainViewer\nNWS · SPC · ECCC · DWD\nMeteoAlarm · BOM · GDACS",
                  font=theme.font(8), fg=theme.MUTED_DIM, bg=theme.SIDEBAR,
                  justify="left").pack(anchor="w", pady=(4, 6))
         tk.Label(footer, text=f"v{config.VERSION}", font=theme.font(8), fg=theme.MUTED_DIM,
@@ -258,6 +259,8 @@ class WeatherApp(tk.Tk):
         except Exception:
             pass
 
+        diagnostics.log("start", version=config.VERSION, frozen=config.is_frozen(),
+                        language=self.settings.get("language", "en"), demo=bool(demo))
         self.cache = JsonCache(config.WEATHER_CACHE)
         cached = self.cache.read()
         if self._cache_ok(cached):
@@ -359,7 +362,7 @@ class WeatherApp(tk.Tk):
         tail = (" - " + i18n.t("mini.checked", time=checked)) if checked else ""
         if cur.get("temp") is None:
             return config.APP_NAME + tail
-        state = "paused" if self.paused else f"{len(self.alerts)} alerts"
+        state = i18n.t("tray.paused") if self.paused else i18n.count_text(len(self.alerts))
         return f"{config.APP_NAME} - {temp}, {state}{tail}"
 
     def _build_topbar(self):
@@ -662,6 +665,7 @@ class WeatherApp(tk.Tk):
             item["weather"] = api.fetch_weather(place["lat"], place["lon"])
         except Exception as exc:
             error = str(exc)
+            diagnostics.log("weather_error", error=error)
         try:
             item["nws"] = api.fetch_nws_alerts(place["lat"], place["lon"])
         except Exception:
@@ -681,9 +685,10 @@ class WeatherApp(tk.Tk):
         try:
             item["regional"] = official.fetch_for_place(place)
             item["coverage"] = official.coverage(place)
-        except Exception:
+        except Exception as exc:
             item["regional"] = []
             item["coverage"] = official.coverage(place)
+            diagnostics.log("official_error", error=str(exc))
         if self.settings.place_key(place) == active_key:
             try:
                 air = api.fetch_air(place["lat"], place["lon"])
@@ -750,6 +755,8 @@ class WeatherApp(tk.Tk):
                         self._on_climate(payload)
                     elif kind == "delivery":
                         self._on_delivery_result(payload)
+                    elif kind == "observed":
+                        self._on_observed(payload)
                 except Exception:
                     continue
         finally:
@@ -758,6 +765,19 @@ class WeatherApp(tk.Tk):
                     self.after(90, self._poll)
             except Exception:
                 pass
+
+    def _on_observed(self, payload):
+        """Apply the station lookup result on the UI thread."""
+        payload = payload or {}
+        if payload.get("ok") and payload.get("key") and payload.get("today"):
+            done_map = dict(self.settings.get("diary_observed", {}) or {})
+            done_map[payload["key"]] = {"day": payload["today"], "saved": int(time.time())}
+            self.settings.set("diary_observed", done_map)
+            self.settings.save()
+        if payload.get("changed"):
+            page = self.pages.get("alerts")
+            if page is not None and page.winfo_exists() and hasattr(page, "refresh_data"):
+                page.refresh_data()
 
     def _apply_data(self, payload):
         self.busy = False
@@ -773,6 +793,7 @@ class WeatherApp(tk.Tk):
             else:
                 self.status = "error"
                 self.error_text = payload.get("error") or "Could not load weather"
+                diagnostics.log("refresh_failed", error=self.error_text)
                 if not self._away_since and self.last_check_at:
                     self._away_since = self.last_check_at
                 self.next_refresh_at = time.time() + 60
@@ -879,6 +900,12 @@ class WeatherApp(tk.Tk):
             diary.record_day(weather, self.settings.place, mine)
         except Exception:
             pass
+        try:
+            self._start_observed_lookup()
+        except Exception:
+            pass
+        diagnostics.log("refresh_ok", status=self.status, places=len(places), alerts=len(alerts),
+                        feeds=",".join((self.official_coverage or {}).get("feed_ids") or []))
         self.next_refresh_at = now + self.settings.refresh_seconds()
         self._update_status_ui()
         self._broadcast()
@@ -890,6 +917,53 @@ class WeatherApp(tk.Tk):
             self.next_refresh_at = time.time() + 0.1
         else:
             self._away_since = 0.0
+
+    def _start_observed_lookup(self):
+        """Ask Meteostat for station values once a day per place, off the UI thread."""
+        if not self.settings.has_place or getattr(self, "demo", False):
+            return
+        place = dict(self.settings.place)
+        key = self.settings.place_key(place)
+        today = self._place_today(key)
+        done = self.settings.get("diary_observed", {}) or {}
+        if (done.get(key) or {}).get("day") == today:
+            return
+        if getattr(self, "_observed_busy", None) == key:
+            return
+        self._observed_busy = key
+
+        def work():
+            try:
+                base = date.fromisoformat(today)
+                rows = []
+                any_ok = False
+                for back in (1, 2, 3):
+                    day = (base - timedelta(days=back)).isoformat()
+                    status: dict = {}
+                    try:
+                        row = stations.fetch_observed_day(float(place["lat"]), float(place["lon"]),
+                                                          day, status=status)
+                    except Exception:
+                        row = None
+                    if status.get("ok"):
+                        any_ok = True
+                    if row:
+                        rows.append(row)
+                changed = diary.apply_observed(place, rows) if rows else 0
+                diagnostics.log("diary_station", changed=changed, fetched=len(rows),
+                                reachable=any_ok)
+                # Mark the day done on the UI thread, and only when a station
+                # file could be read. A network error must retry, not skip.
+                if any_ok:
+                    self.queue.put(("observed", 0, {"key": key, "today": today,
+                                                    "changed": changed, "ok": True}))
+            except Exception as exc:
+                diagnostics.log("diary_station_error", error=str(exc))
+            finally:
+                if getattr(self, "_observed_busy", None) == key:
+                    self._observed_busy = None
+
+        threading.Thread(target=work, daemon=True).start()
 
     def _cache_ok(self, cached) -> bool:
         """Only reuse a cache that belongs to the same place."""
@@ -1253,6 +1327,7 @@ class WeatherApp(tk.Tk):
                 self._pending_toasts.pop(sig, None)
                 self._failed_until[sig] = now + 900.0
                 self._failed_errors[sig] = error
+                diagnostics.log("toast_failed", error=error, tries=attempt)
             else:
                 index = min(max(0, attempt - 1), len(self._toast_retry_delays) - 1)
                 entry["next_at"] = now + float(self._toast_retry_delays[index])
@@ -1597,33 +1672,37 @@ class WeatherApp(tk.Tk):
                 return
         except tk.TclError:
             return
-        self._poll_tray()
-        self._check_travel()
-        now = time.time()
-        last_tick = getattr(self, "_last_tick_at", now)
-        if now - last_tick > 90:
-            # The PC slept, hibernated, or the UI thread was blocked. Refresh now
-            # and keep the gap so new alerts and ended alerts can be labelled.
-            if not self._away_since:
-                self._away_since = last_tick
-            if self.busy:
-                self._force_refresh = True
-            self.next_refresh_at = min(self.next_refresh_at, now)
-        self._last_tick_at = now
-        if self.shell is None or getattr(self, "ring", None) is None:
-            self._tick_job = self.after(1000, self._tick)
-            return
-        remaining = self.next_refresh_at - now
-        total = max(1, self.settings.refresh_seconds())
-        if self.paused:
-            self.ring.set(0, "II")
-        else:
-            self.ring.set(clamp(remaining / total, 0, 1), self._ring_text(remaining))
-        self._update_clock()
-        self._maybe_briefing()
-        if remaining <= 0 and not self.busy and not self.paused and self.settings.has_place:
-            self.request_refresh(manual=False)
+        # Schedule the next tick first. Then _tick_job is never empty while a
+        # tick runs, and one slow tick or error cannot stop the loop.
         self._tick_job = self.after(1000, self._tick)
+        try:
+            self._poll_tray()
+            self._check_travel()
+            now = time.time()
+            last_tick = getattr(self, "_last_tick_at", now)
+            if now - last_tick > 90:
+                # The PC slept, hibernated, or the UI thread was blocked. Refresh now
+                # and keep the gap so new alerts and ended alerts can be labelled.
+                if not self._away_since:
+                    self._away_since = last_tick
+                if self.busy:
+                    self._force_refresh = True
+                self.next_refresh_at = min(self.next_refresh_at, now)
+            self._last_tick_at = now
+            if self.shell is None or getattr(self, "ring", None) is None:
+                return
+            remaining = self.next_refresh_at - now
+            total = max(1, self.settings.refresh_seconds())
+            if self.paused:
+                self.ring.set(0, "II")
+            else:
+                self.ring.set(clamp(remaining / total, 0, 1), self._ring_text(remaining))
+            self._update_clock()
+            self._maybe_briefing()
+            if remaining <= 0 and not self.busy and not self.paused and self.settings.has_place:
+                self.request_refresh(manual=False)
+        except Exception as exc:
+            diagnostics.log("tick_error", error=str(exc))
 
     def _ring_text(self, remaining):
         remaining = max(0, int(remaining))

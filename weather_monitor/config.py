@@ -14,6 +14,7 @@ BUILD_DATE = "2026-12-16"
 GITHUB_OWNER = "MeltdownCore"
 GITHUB_REPO = "weather-alert-monitor"
 GITHUB_URL = f"https://github.com/{GITHUB_OWNER}/{GITHUB_REPO}" if GITHUB_OWNER else ""
+TRAILER_URL = "https://youtu.be/ok2LnOS86Jk"
 
 USER_AGENT = f"{APP_SLUG}/{VERSION} (+https://open-meteo.com)"
 
@@ -30,6 +31,11 @@ def resource_path(*parts: str) -> Path:
 
 def app_dir() -> Path:
     """Writable per-user data folder."""
+    override = os.environ.get("WAM_DATA_DIR", "").strip()
+    if override:
+        p = Path(override)
+        p.mkdir(parents=True, exist_ok=True)
+        return p
     if os.name == "nt":
         root = Path(os.environ.get("LOCALAPPDATA", Path.home() / "AppData" / "Local"))
     else:
@@ -96,7 +102,7 @@ NOTIFY_LABELS = {
 }
 
 TEXT_SCALES = (1.0, 1.25, 1.5)
-LANGUAGE_CODES = ("en", "es", "de", "fr")
+LANGUAGE_CODES = ("en", "es", "de", "fr", "pt", "it", "nl", "pl")
 
 DEFAULT_SETTINGS = {
     "version": 2,
@@ -159,13 +165,16 @@ DEFAULT_SETTINGS = {
     "updates": {"check": True, "last": 0},
     "dismissed_alerts": {},
     "seen_alerts": {},
+    # Last station-data check for the diary, keyed by place: {"day": "YYYY-MM-DD"}.
+    "diary_observed": {},
 }
 
 SOURCE_LINES = (
     "Forecast & current conditions: Open-Meteo (open-meteo.com)",
     "Radar imagery: RainViewer (rainviewer.com)",
     "Map tiles: NASA GIBS (public domain)",
-    "Official alerts: US NWS, US SPC, Environment Canada, DWD (Germany)",
+    "Official alerts: US NWS, US SPC, Environment Canada, DWD (Germany), MeteoAlarm (Europe), Bureau of Meteorology (Australia)",
     "Global disasters: GDACS (gdacs.org)",
     "Air, pollen and marine: Open-Meteo (open-meteo.com)",
+    "Diary station data: Meteostat (meteostat.net)",
 )

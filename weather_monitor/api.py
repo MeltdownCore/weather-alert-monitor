@@ -77,6 +77,41 @@ def get_json(url: str, timeout: int = _TIMEOUT, retries: int = 1):
     raise NetworkError(last or "Network request failed")
 
 
+def _get_raw(url: str, timeout: int, retries: int, accept: str,
+             headers: dict | None = None) -> bytes:
+    last = None
+    request_headers = dict(_HEADERS)
+    request_headers["Accept"] = accept
+    if headers:
+        request_headers.update(headers)
+    for attempt in range(retries + 1):
+        try:
+            req = urllib.request.Request(url, headers=request_headers)
+            with urllib.request.urlopen(req, timeout=timeout, context=_context()) as resp:
+                return resp.read()
+        except urllib.error.HTTPError as exc:
+            last = f"HTTP {exc.code}"
+            if exc.code in (400, 401, 403, 404):
+                break
+        except (urllib.error.URLError, TimeoutError, OSError) as exc:
+            last = str(getattr(exc, "reason", exc))
+        if attempt < retries:
+            time.sleep(0.8 + attempt)
+    raise NetworkError(last or "Network request failed")
+
+
+def get_text(url: str, timeout: int = _TIMEOUT, retries: int = 1,
+             headers: dict | None = None) -> str:
+    """Fetch an XML or text feed (Atom, RSS, CSV) with the same retry rules."""
+    return _get_raw(url, timeout, retries, "*/*", headers).decode("utf-8", "replace")
+
+
+def get_bytes(url: str, timeout: int = _TIMEOUT, retries: int = 1,
+              headers: dict | None = None) -> bytes:
+    """Fetch binary data (gzip files, archives) with the same retry rules."""
+    return _get_raw(url, timeout, retries, "*/*", headers)
+
+
 # ------------------------------------------------------------------ geocoding
 def geocode(query: str, count: int = 8, language: str = "en") -> list[dict]:
     query = (query or "").strip()

@@ -86,8 +86,15 @@ def record_day(weather: dict | None, place: dict, alerts: list | None = None) ->
             "code": (daily.get("code") or [None])[0],
             "alerts": max(len(found), int(old.get("alerts") or 0)),
             "top": top or old.get("top") or "",
+            "source": old.get("source") or "forecast",
+            "station": old.get("station") or "",
             "saved": int(time.time()),
         }
+        if old.get("source") == "station":
+            # A finished day already has measured station values. Keep them.
+            for field in ("tmin", "tmax", "rain", "wind", "gust", "code", "station"):
+                if field in old:
+                    entry[field] = old[field]
         if old.get("wind") is not None:
             entry["wind"] = max(entry["wind"] or 0, old.get("wind") or 0)
         if old.get("gust") is not None:
@@ -95,6 +102,40 @@ def record_day(weather: dict | None, place: dict, alerts: list | None = None) ->
         entries[entry_key] = entry
         _save(data)
     return True
+
+
+def apply_observed(place: dict, rows: list[dict]) -> int:
+    """Replace stored forecast values with measured station values.
+
+    Only days that already have a diary line are updated. Each row needs
+    ``date``; missing measurements are stored as None instead of mixing
+    forecast and station values in the same day.
+    """
+    key = _place_key(place)
+    rows = rows or []
+    if not key or not rows:
+        return 0
+    changed = 0
+    with _LOCK:
+        data = _load()
+        entries = data.setdefault("entries", {})
+        for row in rows:
+            date = str((row or {}).get("date") or "")[:10]
+            entry_key = f"{key}|{date}"
+            old = entries.get(entry_key)
+            if not date or old is None:
+                continue
+            for field in ("tmin", "tmax", "rain", "wind", "gust"):
+                old[field] = row.get(field) if isinstance(row.get(field), (int, float)) else None
+            old["code"] = None
+            old["source"] = "station"
+            old["station"] = str(row.get("station") or "")
+            old["saved"] = int(time.time())
+            entries[entry_key] = old
+            changed += 1
+        if changed:
+            _save(data)
+    return changed
 
 
 def entries(place: dict | None = None, limit: int = 14) -> list[dict]:
@@ -134,12 +175,13 @@ def export_csv(path: str | Path, place: dict | None = None) -> int:
     with Path(path).open("w", encoding="utf-8-sig", newline="") as fh:
         writer = csv.writer(fh)
         writer.writerow(["date", "place", "low_c", "high_c", "rain_mm", "wind_kmh",
-                         "gust_kmh", "weather_code", "alerts", "top_alert"])
+                         "gust_kmh", "weather_code", "alerts", "top_alert", "source", "station"])
         for row in rows:
             writer.writerow([
                 row.get("date"), row.get("place_name"), row.get("tmin"), row.get("tmax"),
                 row.get("rain"), row.get("wind"), row.get("gust"), row.get("code"),
-                row.get("alerts"), row.get("top"),
+                row.get("alerts"), row.get("top"), row.get("source") or "forecast",
+                row.get("station") or "",
             ])
     return len(rows)
 

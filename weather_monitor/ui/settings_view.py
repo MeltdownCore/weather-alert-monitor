@@ -14,7 +14,8 @@ from datetime import date, timedelta
 from pathlib import Path
 from tkinter import colorchooser, filedialog, messagebox
 
-from .. import api, autostart, config, diary, i18n, sounds, theme, toasts, updater, voice
+from .. import (api, autostart, config, diagnostics, diary, i18n, sounds, theme, toasts, updater,
+                voice)
 from ..store import _merge, clear_history, clear_notification_log
 from ..utils import mix
 from . import paint
@@ -420,7 +421,7 @@ class SettingsPage(tk.Frame):
         wrap = self.scroll.inner
 
         # ---------------- appearance
-        look = Section(wrap, i18n.t("settings.appearance"), "Theme, language and text size",
+        look = Section(wrap, i18n.t("settings.appearance"), i18n.t("settings.appearance_note"),
                        "sun", theme.ACCENT2)
         look.pack(fill="x", pady=(0, 12))
         tiles = tk.Frame(look.content, bg=look.fill)
@@ -440,12 +441,23 @@ class SettingsPage(tk.Frame):
         note_row.pack(fill="x", pady=(8, 0))
         label(note_row, i18n.t("settings.custom_note"), 8,
               fg=theme.MUTED, bg=look.fill).pack(side="left")
-        PillButton(note_row, "Edit custom…", command=self._open_custom, height=28,
+        PillButton(note_row, i18n.t("settings.edit_custom"), command=self._open_custom, height=28,
                    variant="ghost", font=theme.font(8, "bold")).pack(side="right")
-        self.language_seg = self._segment_row(
-            look, i18n.t("settings.language"),
-            [(code, name) for code, name in i18n.LANGUAGES],
-            i18n.language(), self._set_language)
+        language_row = tk.Frame(look.content, bg=look.fill)
+        language_row.pack(fill="x", pady=4)
+        label(language_row, i18n.t("settings.language"), 9, fg=theme.TEXT_SOFT,
+              bg=look.fill).pack(side="left")
+        self.language_names = {name: code for code, name in i18n.LANGUAGES}
+        self.language_var = tk.StringVar(value=i18n.language_name(i18n.language()))
+        self.language_menu = tk.OptionMenu(language_row, self.language_var,
+                                           *[name for _code, name in i18n.LANGUAGES],
+                                           command=self._set_language_name)
+        self.language_menu.configure(bg=theme.CARD_HI, fg=theme.TEXT,
+                                     activebackground=theme.ACCENT,
+                                     activeforeground=theme.ON_ACCENT, highlightthickness=0,
+                                     bd=0, font=theme.font(8), width=14, anchor="w")
+        self.language_menu["menu"].configure(bg=theme.CARD_HI, fg=theme.TEXT, font=theme.font(8))
+        self.language_menu.pack(side="right")
         self.text_seg = self._segment_row(
             look, i18n.t("settings.text_size"),
             [("1.0", "100%"), ("1.25", "125%"), ("1.5", "150%")],
@@ -804,7 +816,7 @@ class SettingsPage(tk.Frame):
                    height=30, variant="ghost", font=theme.font(8, "bold")).pack(side="left")
 
         # ---------------- about
-        about = Section(wrap, i18n.t("settings.about"), "100% free, no account, no key", "shield", theme.OK)
+        about = Section(wrap, i18n.t("settings.about"), i18n.t("settings.about_note"), "shield", theme.OK)
         about.pack(fill="x", pady=(0, 12))
         for line in config.SOURCE_LINES:
             label(about.content, "· " + line, 8, fg=theme.MUTED, bg=about.fill,
@@ -826,7 +838,13 @@ class SettingsPage(tk.Frame):
                    height=30, variant="ghost", font=theme.font(8, "bold")).pack(side="left", padx=8)
         PillButton(data_row, i18n.t("alerts.export_diary"), command=self._export_diary,
                    height=30, variant="ghost", font=theme.font(8, "bold")).pack(side="left")
-        PillButton(data_row, i18n.t("settings.reset"), command=self._reset_app,
+        diag_row = tk.Frame(about.content, bg=about.fill)
+        diag_row.pack(fill="x", pady=(8, 0))
+        self.diagnostics_btn = PillButton(diag_row, i18n.t("settings.diagnostics"),
+                                          command=self._copy_diagnostics, height=30,
+                                          variant="ghost", font=theme.font(8, "bold"))
+        self.diagnostics_btn.pack(side="left")
+        PillButton(diag_row, i18n.t("settings.reset"), command=self._reset_app,
                    height=30, variant="danger", font=theme.font(8, "bold")).pack(side="right")
         license_line = tk.Label(about.content, text=i18n.t("settings.license"),
                                 font=theme.font(7), fg=theme.ACCENT, bg=about.fill,
@@ -834,9 +852,9 @@ class SettingsPage(tk.Frame):
         license_line.pack(anchor="w", pady=(8, 0))
         license_line.bind("<Button-1>", lambda e: webbrowser.open(
             "https://github.com/MeltdownCore/weather-alert-monitor/blob/main/LICENCE.txt"))
-        label(about.content, f"Version {config.VERSION} · built {config.BUILD_DATE} · "
-                             f"data folder {config.DATA_DIR}", 7, fg=theme.MUTED_DIM,
-              bg=about.fill).pack(anchor="w", pady=(2, 0))
+        label(about.content, i18n.t("settings.version_line", version=config.VERSION,
+                                     built=config.BUILD_DATE, folder=config.DATA_DIR), 7,
+              fg=theme.MUTED_DIM, bg=about.fill).pack(anchor="w", pady=(2, 0))
 
         self.refresh_ui()
         self.after(300, self.scroll.bind_children_wheel)
@@ -996,6 +1014,19 @@ class SettingsPage(tk.Frame):
     # ------------------------------------------------------------ new settings
     def _set_language(self, value):
         self.app.set_language(value)
+
+    def _set_language_name(self, name):
+        code = self.language_names.get(name)
+        if code and code != i18n.language():
+            diagnostics.log("language", code=code)
+            self.app.set_language(code)
+
+    def _copy_diagnostics(self):
+        diagnostics.log("diagnostics_copy")
+        if diagnostics.copy_snapshot(self, app=self.app):
+            self.status_note.config(text=i18n.t("settings.diagnostics_copied"), fg=theme.OK)
+        else:
+            self.status_note.config(text=i18n.t("settings.diagnostics_failed"), fg=theme.WARN)
 
     def _set_text_scale(self, value):
         self.app.set_text_scale(float(value))
@@ -1297,7 +1328,7 @@ class SettingsPage(tk.Frame):
         path = filedialog.asksaveasfilename(
             parent=self, title=i18n.t("alerts.export_diary"), defaultextension=".csv",
             initialfile="weather-diary.csv",
-            filetypes=[("CSV", "*.csv"), ("All files", "*.*")])
+            filetypes=[("CSV", "*.csv"), (i18n.t("common.all_files"), "*.*")])
         if not path:
             return
         try:
@@ -1702,20 +1733,20 @@ class SettingsPage(tk.Frame):
     def do_search(self):
         query = self.search_var.get().strip()
         if len(query) < 2:
-            self._show_results([], "Type at least 2 letters.")
+            self._show_results([], i18n.t("settings.search_min"))
             return
-        self._show_results([], f"Searching for “{query}”…")
+        self._show_results([], i18n.t("settings.searching", query=query))
         threading.Thread(target=self._search_worker, args=(query,), daemon=True).start()
 
     def _search_worker(self, query):
         try:
-            results = api.geocode(query, count=6)
+            results = api.geocode(query, count=6, language=i18n.language())
         except Exception:
             results = []
-        self.after(0, lambda: self._show_results(results, "No place found. Try a city name."))
+        self.after(0, lambda: self._show_results(results, i18n.t("settings.no_place")))
 
     def detect(self):
-        self._show_results([], "Finding your location…")
+        self._show_results([], i18n.t("settings.locating"))
         threading.Thread(target=self._detect_worker, daemon=True).start()
 
     def _detect_worker(self):
@@ -1724,7 +1755,7 @@ class SettingsPage(tk.Frame):
 
     def _detected(self, place):
         if not place:
-            self._show_results([], "Could not detect your location. Search for a city instead.")
+            self._show_results([], i18n.t("settings.detect_failed"))
             return
         self.results_box.pack_forget()
         self._apply_place(place)
@@ -1754,15 +1785,14 @@ class SettingsPage(tk.Frame):
         if place.get("name"):
             detail = ", ".join([p for p in (place.get("admin1"), place.get("country")) if p])
             self.current_line.config(
-                text=f"Monitoring {place['name']}" + (f" ({detail})" if detail else "")
+                text=i18n.t("settings.monitoring", place=place['name'])
+                     + (f" ({detail})" if detail else "")
                      + f"  ·  {place['lat']:.3f}, {place['lon']:.3f}"
             )
         else:
-            self.current_line.config(text="No location selected yet.")
+            self.current_line.config(text=i18n.t("settings.no_location_selected"))
         minutes = self.app.settings.get("refresh_minutes", 5)
-        self.refresh_note.config(
-            text=f"Alerts are checked every {minutes} minutes. A check also runs when you press F5."
-        )
+        self.refresh_note.config(text=i18n.t("settings.refresh_note", minutes=minutes))
         self._update_emergency_note()
         self._update_tone_note()
         if hasattr(self, "motion_seg"):
