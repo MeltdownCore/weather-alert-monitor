@@ -36,7 +36,7 @@ def check(name, ok, detail=""):
 
 
 # ---------------------------------------------------------------- version and XML
-check("version is 1.3.3", config.VERSION == "1.3.3", config.VERSION)
+check("version is 1.3.4", config.VERSION == "1.3.4", config.VERSION)
 check("is_admin_account returns a bool", isinstance(autostart.is_admin_account(), bool))
 xml = autostart._task_xml()
 check("autostart task has a logon trigger", "<LogonTrigger>" in xml)

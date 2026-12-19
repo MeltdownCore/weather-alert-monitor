@@ -503,16 +503,60 @@ else:
                 pass
 
 # ------------------------------------------------------------------ workflow and build files
+sys.path.insert(0, str(ROOT / "tools"))
+import write_release_notes  # noqa: E402
+
 release = (ROOT / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8")
 check("release workflow builds on version tags", "tags:" in release and "\"v*\"" in release)
 check("release workflow publishes exe and checksums",
       "WeatherAlertMonitor.exe" in release and "SHA256SUMS.txt" in release
       and "gh release create" in release and "contents: write" in release)
+notes_source = (ROOT / "tools" / "write_release_notes.py").read_text(encoding="utf-8")
 check("release workflow adds the trailer and checks the tag",
-      "youtu.be/ok2LnOS86Jk" in release and "VERSION" in release and "CHANGELOG.md" in release)
+      write_release_notes.TRAILER_URL in notes_source and "CHANGELOG.md" in notes_source
+      and "VERSION" in release and "tools/write_release_notes.py" in release)
 check("release workflow runs the follow-up checks", "tools/check_followups.py" in release)
+check("release workflow checks the built exe version and checksum",
+      "VersionInfo.FileVersion" in release and "Get-FileHash" in release
+      and "Compress-Archive" in release)
+check("release workflow checks the update helper on the built exe",
+      "tools/check_update_install.py" in release)
+check("release workflow attaches the license and screenshots",
+      "LICENCE.txt" in release and "screenshots.zip" in release)
+check("release workflow runs the admin start, regression and dev copy checks",
+      all(name in release for name in ("tools/check_133_admin_start.py",
+                                       "tools/check_125_fixes.py",
+                                       "tools/check_dev_copy.py")))
+check("release workflow builds notes with the notes script",
+      "tools/write_release_notes.py" in release and "--notes-file release-notes.md" in release)
+check("release workflow uses the plain version in the release title",
+      '--title "Weather Alert Monitor ${tag}"' in release)
 workflow = (ROOT / ".github" / "workflows" / "checks.yml").read_text(encoding="utf-8")
 check("checks workflow runs the follow-up checks", "check_followups.py" in workflow)
+
+changelog_text = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
+check("changelog has the release section", f"## {config.VERSION} - " in changelog_text)
+check("package version matches config",
+      f'__version__ = "{config.VERSION}"' in
+      (ROOT / "weather_monitor" / "__init__.py").read_text(encoding="utf-8"))
+version_parts = tuple(int(part) for part in config.VERSION.split(".")) + (0,)
+version_info = (ROOT / "build" / "version_info.txt").read_text(encoding="utf-8")
+check("build version info matches config",
+      f"filevers={version_parts}" in version_info
+      and f"prodvers={version_parts}" in version_info
+      and f"'{config.VERSION}.0'" in version_info, version_parts)
+notes = write_release_notes.build_notes(config.VERSION, changelog_text, 1234567, "a" * 64)
+check("release notes have the trailer, hash and assets",
+      write_release_notes.TRAILER_URL in notes and "a" * 64 in notes
+      and "1,234,567 bytes" in notes and "`LICENCE.txt`" in notes
+      and f"`WeatherAlertMonitor-{config.VERSION}-screenshots.zip`" in notes)
+check("release notes put the heading after a blank line",
+      f"></p>\n\n## What is new in {config.VERSION}\n" in notes)
+check("release notes use top-level install and license headings",
+      "\n## Install\n" in notes and "\n## License\n" in notes
+      and "### Install" not in notes and "### License" not in notes)
+check("release notes do not include older versions", "## 1.3.3" not in notes
+      and "See CHANGELOG.md for the changes" not in notes)
 for spec_name in ("WeatherAlertMonitor.spec", "WeatherAlertMonitorDev.spec"):
     spec_text = (ROOT / spec_name).read_text(encoding="utf-8")
     check(f"{spec_name} keeps XML and gzip support",

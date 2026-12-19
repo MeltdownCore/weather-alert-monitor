@@ -19,9 +19,9 @@ No account. No API key. No payment. No tracking.
 
 ## What is new in 1.3
 
-**1.3.3:** Start with Windows now runs the app with administrator permissions after sign-in. Windows asks for approval once when you turn the switch on.
+**1.3.4:** official MeteoAlarm warnings for 38 European countries and Bureau of Meteorology warnings for Australia; measured station values in the weather diary from Meteostat; a local diagnostics log with **Copy diagnostics**; the trailer link in the app; Portuguese, Italian, Dutch and Polish; the developer copy; and automated GitHub releases from version tags.
 
-**Since 1.3.3:** official MeteoAlarm warnings for 38 European countries and Bureau of Meteorology warnings for Australia; measured station values in the weather diary from Meteostat; a local diagnostics log with **Copy diagnostics**; the trailer link in the app; Portuguese, Italian, Dutch and Polish; and automated GitHub releases from version tags.
+**1.3.3:** Start with Windows now runs the app with administrator permissions after sign-in. Windows asks for approval once when you turn the switch on.
 
 **1.3.2:** toast buttons and toast links now bring the app back from the tray and open the right page.
 
@@ -216,9 +216,8 @@ the app tells you if it cannot. If a sound does not start, try a standard
 ## Languages and accessibility
 
 The interface is available in English, Spanish, German, French, Portuguese,
-Italian, Dutch and Polish. Choose the language in Settings → Appearance. Some
-secondary labels and weather feed text stay in English or in the provider's
-language.
+Italian, Dutch and Polish. Choose the language in Settings → Appearance.
+Weather feed text stays in the provider's language.
 
 Settings → Data and privacy has text sizes of 100%, 125% and 150%. The High
 contrast theme is in the theme list. Settings → Appearance has a **Motion**
@@ -290,9 +289,10 @@ To sign the exe with a certificate, see
 
 Pushing a version tag such as `v1.4.0` starts
 `.github/workflows/release.yml`. The workflow checks that the tag matches
-`config.VERSION`, runs the offline checks, builds the exe and
-`SHA256SUMS.txt`, and publishes a GitHub release with notes from
-`CHANGELOG.md` and the trailer link.
+`config.VERSION` and `build/version_info.txt`, runs the offline checks, builds
+the exe, `SHA256SUMS.txt` and a screenshots zip, checks the exe version and
+checksum, and publishes a GitHub release with notes from `CHANGELOG.md`, the
+trailer link, `LICENCE.txt` and the screenshots zip.
 
 `docs/social-preview.png` is a 1280 × 640 preview image for the repository.
 Upload it in GitHub under **Settings → Social preview**.

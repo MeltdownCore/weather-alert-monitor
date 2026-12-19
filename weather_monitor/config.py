@@ -7,8 +7,8 @@ from pathlib import Path
 
 APP_NAME = "Weather Alert Monitor"
 APP_SLUG = "WeatherAlertMonitor"
-VERSION = "1.3.3"
-BUILD_DATE = "2026-12-16"
+VERSION = "1.3.4"
+BUILD_DATE = "2026-12-19"
 
 # Public GitHub repository. The updater reads the latest release from here.
 GITHUB_OWNER = "MeltdownCore"
