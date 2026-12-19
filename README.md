@@ -9,6 +9,12 @@ No account. No API key. No payment. No tracking.
 
 [**Download the latest release**](https://github.com/MeltdownCore/weather-alert-monitor/releases/latest)
 
+## Watch the trailer
+
+[![Watch the Weather Alert Monitor trailer on YouTube](https://i.ytimg.com/vi/ok2LnOS86Jk/maxresdefault.jpg)](https://youtu.be/ok2LnOS86Jk)
+
+[Watch the trailer on YouTube](https://youtu.be/ok2LnOS86Jk)
+
 ![Dashboard](docs/screenshots/dashboard.png)
 
 ## What is new in 1.3
