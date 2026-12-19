@@ -18,6 +18,13 @@ import tempfile
 from pathlib import Path
 from unittest.mock import patch
 
+# The Windows CI console uses cp1252; translated text needs UTF-8 output.
+try:
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    sys.stderr.reconfigure(encoding="utf-8", errors="replace")
+except Exception:
+    pass
+
 ROOT = Path(__file__).resolve().parent.parent
 TMP = Path(tempfile.gettempdir()) / "wam_followups"
 if TMP.exists():
