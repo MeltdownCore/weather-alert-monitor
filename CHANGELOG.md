@@ -3,6 +3,13 @@
 All notable changes to Weather Alert Monitor are listed here.
 The format follows Keep a Changelog, and the version numbers follow Semantic Versioning.
 
+## 1.4.1 - 2026-12-20
+
+### Changed
+- The release build now uses Python 3.13, the same version used for local testing. This leaves out extra runtime files such as `ucrtbase.dll`.
+- The exe is smaller: translation data is stored in a compact form, a small command-line parser replaces `argparse`, and unused Python modules and Tcl/Tk files are left out. The local build is 9.93 MB instead of 10.20 MB for 1.4.0.
+- The version is now 1.4.1.
+
 ## 1.4.0 - 2026-12-20
 
 ### Added
@@ -26,7 +33,6 @@ The format follows Keep a Changelog, and the version numbers follow Semantic Ver
 - The weather diary CSV export adds forecast baseline columns for the report card.
 - The Settings page has three new sections: Home weather station, Local automation and Phone view.
 - Keyboard shortcuts: Ctrl+8 opens All places and Ctrl+9 opens Plans.
-- The release exe is smaller: translation data is stored in a compact form, and unused Python modules and Tk files are left out.
 - The version is now 1.4.0.
 
 ## 1.3.4 - 2026-12-19

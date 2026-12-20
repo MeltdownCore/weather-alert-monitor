@@ -196,5 +196,5 @@ Use an account in the Windows Administrators group.
 - Run `python tools/check_133_admin_start.py` → 0 failures.
 - Run `python tools/check_125_fixes.py` → 0 failures.
 - Start the built exe with `dist\WeatherAlertMonitor.exe --selftest` and confirm
-  `selftest.log` says `Weather Alert Monitor 1.4.0 selftest` and `done, 0 UI errors`.
+  `selftest.log` says `Weather Alert Monitor 1.4.1 selftest` and `done, 0 UI errors`.
 - Run `python tools/check_update_install.py` → all checks pass.

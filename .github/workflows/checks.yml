@@ -32,7 +32,7 @@ jobs:
         run: python tools/check_followups.py
       - name: Developer copy checks
         run: python tools/check_dev_copy.py
-      - name: 1.4.0 feature checks
+      - name: 1.4 feature checks
         run: |
           python tools/check_140_features.py
           python tools/check_phoneview.py

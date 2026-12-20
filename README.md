@@ -19,6 +19,8 @@ No account. No API key. No payment. No tracking.
 
 ## What is new in 1.4 and 1.3
 
+**1.4.1:** the release build uses Python 3.13 and leaves out extra runtime files. The exe is about 1 MB smaller than 1.4.0.
+
 **1.4.0:** forecast-change alerts; event weather watch with a Plans page; a lightning proximity tracker; an All places watch board; a forecast report card; a storm evidence log with HTML reports; a 48-hour hazard timeline; a local read-only phone view with QR code; home weather station input; a local automation webhook trigger; allergen-only pollen alerts; a color-blind radar palette; storm preparation checklists; and space weather and aurora alerts from NOAA SWPC.
 
 **1.3.4:** official MeteoAlarm warnings for 38 European countries and Bureau of Meteorology warnings for Australia; measured station values in the weather diary from Meteostat; a local diagnostics log with **Copy diagnostics**; the trailer link in the app; Portuguese, Italian, Dutch and Polish; the developer copy; and automated GitHub releases from version tags.
@@ -314,7 +316,7 @@ libraries. Without network access, the build still works but the exe is larger.
 To sign the exe with a certificate, see
 [Code signing](#code-signing).
 
-Pushing a version tag such as `v1.4.0` starts
+Pushing a version tag such as `v1.4.1` starts
 `.github/workflows/release.yml`. The workflow checks that the tag matches
 `config.VERSION` and `build/version_info.txt`, runs the offline checks, builds
 the exe, `SHA256SUMS.txt` and a screenshots zip, checks the exe version and
