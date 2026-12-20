@@ -3,11 +3,11 @@ from __future__ import annotations
 
 import tkinter as tk
 
-from .. import i18n, theme
+from .. import i18n, lightning as lightning_mod, theme
 from ..utils import compass_long, day_name, fmt_temp, human_time_ago, mix
 from . import paint
 from .icons import draw_icon
-from .widgets import RoundCard, label
+from .widgets import RoundCard, ScrollFrame, Toggle, label
 
 
 POLLEN_ROWS = (
@@ -86,11 +86,16 @@ class HealthPage(tk.Frame):
     def __init__(self, master, app):
         super().__init__(master, bg=theme.BG)
         self.app = app
-        self.grid_columnconfigure(0, weight=1)
-        self.grid_rowconfigure(1, weight=3, minsize=270)
-        self.grid_rowconfigure(2, weight=2, minsize=220)
+        self.scroll = ScrollFrame(self, bg=theme.BG)
+        self.scroll.pack(fill="both", expand=True)
+        page = tk.Frame(self.scroll.inner, bg=theme.BG)
+        page.pack(fill="both", expand=True)
+        self.page = page
+        page.grid_columnconfigure(0, weight=1)
+        page.grid_rowconfigure(1, minsize=270)
+        page.grid_rowconfigure(2, minsize=220)
 
-        head = tk.Frame(self, bg=theme.BG)
+        head = tk.Frame(page, bg=theme.BG)
         head.grid(row=0, column=0, sticky="ew", pady=(0, 10))
         label(head, i18n.t("health.title"), 16, "bold", theme.TEXT).pack(side="left")
         self.place_chip = tk.Label(head, text="", font=theme.font(8, "bold"),
@@ -99,7 +104,7 @@ class HealthPage(tk.Frame):
         self.updated = tk.Label(head, text="", font=theme.font(8), fg=theme.MUTED, bg=theme.BG)
         self.updated.pack(side="right")
 
-        top = tk.Frame(self, bg=theme.BG)
+        top = tk.Frame(page, bg=theme.BG)
         top.grid(row=1, column=0, sticky="nsew", pady=(0, 10))
         top.grid_columnconfigure(0, weight=2)
         top.grid_columnconfigure(1, weight=1)
@@ -162,22 +167,32 @@ class HealthPage(tk.Frame):
         label(p_head, i18n.t("health.pollen").upper(), 8, "bold", theme.MUTED,
               bg=pollen_card.fill).pack(side="left", padx=(8, 0))
         self.pollen_rows = {}
+        self.pollen_names = {}
+        self.pollen_toggles = {}
+        selected_allergens = set(self.app.settings.get("allergens", [k for k, _n in POLLEN_ROWS]) or [])
         self.pollen_note = label(pollen_card.body, "", 8, fg=theme.MUTED_DIM,
                                  bg=pollen_card.fill, wraplength=280, justify="left")
         for key, name in POLLEN_ROWS:
             row = tk.Frame(pollen_card.body, bg=pollen_card.fill)
             row.pack(fill="x", pady=2)
-            label(row, name, 9, fg=theme.TEXT_SOFT, bg=pollen_card.fill).pack(side="left")
+            name_label = label(row, name, 9, fg=theme.TEXT_SOFT, bg=pollen_card.fill)
+            name_label.pack(side="left")
             value = label(row, "—", 9, "bold", theme.MUTED, bg=pollen_card.fill)
             value.pack(side="right")
+            toggle = Toggle(row, key in selected_allergens,
+                            lambda v, k=key: self._set_allergen(k, v),
+                            width=32, height=18, bg=pollen_card.fill)
+            toggle.pack(side="right", padx=(0, 8))
             self.pollen_rows[key] = value
+            self.pollen_names[key] = name_label
+            self.pollen_toggles[key] = toggle
         self.pollen_note.pack(anchor="w", pady=(8, 0))
         self.pollen_forecast = label(pollen_card.body, "", 8, fg=theme.TEXT_SOFT,
                                      bg=pollen_card.fill, wraplength=300, justify="left")
         self.pollen_forecast.pack(anchor="w", pady=(6, 0))
 
         # ---------------------------------------------------------- UV / sea
-        bottom = tk.Frame(self, bg=theme.BG)
+        bottom = tk.Frame(page, bg=theme.BG)
         bottom.grid(row=2, column=0, sticky="nsew")
         bottom.grid_columnconfigure(0, weight=1)
         bottom.grid_columnconfigure(1, weight=1)
@@ -219,6 +234,59 @@ class HealthPage(tk.Frame):
         self.sea_value = self._big(sgrid, "—", i18n.t("health.sea_temp"))
         self.sea_dir = label(sea_card.body, "", 8, fg=theme.MUTED, bg=sea_card.fill)
         self.sea_dir.pack(anchor="w")
+
+        # ---------------------------------------------------------- lightning / space
+        extras = tk.Frame(page, bg=theme.BG)
+        extras.grid(row=3, column=0, sticky="nsew", pady=(10, 0))
+        extras.grid_columnconfigure(0, weight=1)
+        extras.grid_columnconfigure(1, weight=1)
+
+        bolt_card = RoundCard(extras, radius=18, pad=18)
+        bolt_card.grid(row=0, column=0, sticky="nsew", padx=(0, 10))
+        b_head = tk.Frame(bolt_card.body, bg=bolt_card.fill)
+        b_head.pack(fill="x")
+        b_icon = tk.Canvas(b_head, width=18, height=18, bg=bolt_card.fill,
+                           highlightthickness=0, bd=0)
+        b_icon.pack(side="left")
+        draw_icon(b_icon, "bolt", 9, 9, 15, theme.WARN, 1.7)
+        label(b_head, i18n.t("health.lightning").upper(), 8, "bold", theme.MUTED,
+              bg=bolt_card.fill).pack(side="left", padx=(8, 0))
+        self.lightning_value = label(bolt_card.body, "—", 19, "bold", theme.TEXT,
+                                     bg=bolt_card.fill)
+        self.lightning_value.pack(anchor="w", pady=(8, 0))
+        self.lightning_note = label(bolt_card.body, "", 9, fg=theme.TEXT_SOFT,
+                                    bg=bolt_card.fill, justify="left", wraplength=430)
+        self.lightning_note.pack(anchor="w", pady=(2, 0))
+        self.lightning_counts = label(bolt_card.body, "", 8, fg=theme.MUTED,
+                                      bg=bolt_card.fill, justify="left", wraplength=430)
+        self.lightning_counts.pack(anchor="w", pady=(4, 0))
+        label(bolt_card.body, i18n.t("health.lightning_source"), 7, fg=theme.MUTED_DIM,
+              bg=bolt_card.fill, justify="left", wraplength=430).pack(anchor="w", pady=(4, 0))
+
+        space_card = RoundCard(extras, radius=18, pad=18)
+        space_card.grid(row=0, column=1, sticky="nsew")
+        s_head = tk.Frame(space_card.body, bg=space_card.fill)
+        s_head.pack(fill="x")
+        sp_icon = tk.Canvas(s_head, width=18, height=18, bg=space_card.fill,
+                            highlightthickness=0, bd=0)
+        sp_icon.pack(side="left")
+        draw_icon(sp_icon, "sparkle", 9, 9, 15, "#B98CFF", 1.7)
+        label(s_head, i18n.t("health.space").upper(), 8, "bold", theme.MUTED,
+              bg=space_card.fill).pack(side="left", padx=(8, 0))
+        self.kp_value = label(space_card.body, "—", 19, "bold", theme.TEXT,
+                              bg=space_card.fill)
+        self.kp_value.pack(anchor="w", pady=(8, 0))
+        self.space_note = label(space_card.body, "", 9, fg=theme.TEXT_SOFT,
+                                bg=space_card.fill, justify="left", wraplength=430)
+        self.space_note.pack(anchor="w", pady=(2, 0))
+        self.space_aurora = label(space_card.body, "", 8, fg=theme.MUTED,
+                                  bg=space_card.fill, justify="left", wraplength=430)
+        self.space_aurora.pack(anchor="w", pady=(4, 0))
+        self.space_alert = label(space_card.body, "", 8, fg=theme.ACCENT2,
+                                 bg=space_card.fill, justify="left", wraplength=430)
+        self.space_alert.pack(anchor="w", pady=(2, 0))
+        label(space_card.body, i18n.t("health.space_source"), 7, fg=theme.MUTED_DIM,
+              bg=space_card.fill, justify="left", wraplength=430).pack(anchor="w", pady=(4, 0))
 
     # ------------------------------------------------------------------ helpers
     def _stat(self, parent, title: str) -> tk.Label:
@@ -264,6 +332,9 @@ class HealthPage(tk.Frame):
         self._show_pollen(air)
         self._show_uv(cur)
         self._show_marine(marine, cur)
+        self._show_lightning(data.get("lightning"))
+        self._show_space(data.get("space") or self.app.space)
+        self.after(30, self.scroll.bind_children_wheel)
 
     def _show_air(self, air) -> None:
         cur = (air or {}).get("current") or {}
@@ -335,21 +406,48 @@ class HealthPage(tk.Frame):
                 break
         self.air_chart.set_data(times[start:start + 24], values[start:start + 24])
 
+    def _set_allergen(self, key, enabled):
+        current = list(self.app.settings.get("allergens", [k for k, _n in POLLEN_ROWS]) or [])
+        if enabled and key not in current:
+            current.append(key)
+        if not enabled:
+            current = [k for k in current if k != key]
+        self.app.settings.set("allergens", current)
+        self.app.settings.save()
+        self.refresh_data()
+        try:
+            self.app.request_refresh()
+        except Exception:
+            pass
+
     def _show_pollen(self, air) -> None:
         cur = (air or {}).get("current") or {}
+        selected = set(self.app.settings.get("allergens", [k for k, _n in POLLEN_ROWS]) or [])
         found = False
         for key, _name in POLLEN_ROWS:
-            val = cur.get(key)
-            word, color = pollen_word(val)
-            self.pollen_rows[key].config(text=word if val is not None else "—", fg=color)
+            enabled = key in selected
+            val = cur.get(key) if enabled else None
+            word, color = pollen_word(val) if enabled else ("—", theme.MUTED_DIM)
+            if not enabled:
+                word = "—"
+            self.pollen_rows[key].config(text=word if val is not None or not enabled else "—",
+                                         fg=color)
+            self.pollen_names[key].config(fg=theme.TEXT_SOFT if enabled else theme.MUTED_DIM)
             found = found or val is not None
-        self.pollen_note.config(text="" if found else i18n.t("health.pollen_note"))
+        if not selected:
+            self.pollen_note.config(text=i18n.t("health.allergens_none"))
+        else:
+            self.pollen_note.config(text="" if found else i18n.t("health.pollen_note"))
         self._show_pollen_forecast(air)
 
     def _show_pollen_forecast(self, air) -> None:
         hourly = (air or {}).get("hourly") or {}
         times = hourly.get("time") or []
-        rows = {key: hourly.get(key) or [] for key, _name in POLLEN_ROWS}
+        selected = set(self.app.settings.get("allergens", []) or [])
+        rows = {key: hourly.get(key) or [] for key, _name in POLLEN_ROWS if key in selected}
+        if not rows:
+            self.pollen_forecast.config(text="")
+            return
         days = {}
         for i, stamp in enumerate(times[:72]):
             vals = [series[i] for series in rows.values()
@@ -380,6 +478,74 @@ class HealthPage(tk.Frame):
         self.vis_value.config(text=f"{vis / 1000:.1f} km" if isinstance(vis, (int, float)) else "—")
         dew = cur.get("dew_point")
         self.dew_value.config(text=fmt_temp(dew, self.app.settings.temp_unit(), 1, with_unit=True))
+
+    def _show_lightning(self, data) -> None:
+        if not isinstance(data, dict) or not data:
+            self.lightning_value.config(text="—", fg=theme.MUTED)
+            self.lightning_note.config(text=i18n.t("health.lightning_no_data"))
+            self.lightning_counts.config(text="")
+            return
+        if not data.get("coverage"):
+            self.lightning_value.config(text="—", fg=theme.MUTED)
+            self.lightning_note.config(text=i18n.t("health.lightning_coverage"))
+            self.lightning_counts.config(text="")
+            return
+        if not data.get("available"):
+            self.lightning_value.config(text="—", fg=theme.MUTED)
+            self.lightning_note.config(text=i18n.t("health.lightning_no_data"))
+            self.lightning_counts.config(text="")
+            return
+        summary = lightning_mod.proximity_summary(data)
+        nearest = data.get("nearest_km")
+        direction = data.get("nearest_direction") or ""
+        if isinstance(nearest, (int, float)):
+            color = theme.EXTREME if nearest <= 10 else theme.WARN if nearest <= 25 else theme.ACCENT
+            self.lightning_value.config(text=f"{nearest:.1f} km", fg=color)
+            self.lightning_note.config(
+                text=i18n.t("health.lightning_nearest", direction=direction,
+                            count=int(data.get("count") or 0)))
+        else:
+            self.lightning_value.config(text=i18n.t("health.lightning_none_value"), fg=theme.OK)
+            self.lightning_note.config(
+                text=i18n.t("health.lightning_none", minutes=int(data.get("window_minutes") or 60)))
+        within = data.get("within_km") or {}
+        self.lightning_counts.config(
+            text=i18n.t("health.lightning_counts", c10=int(within.get("10") or 0),
+                        c25=int(within.get("25") or 0), c50=int(within.get("50") or 0)))
+        remaining = int(summary.get("safe_minutes_remaining") or 0)
+        if remaining > 0:
+            self.lightning_note.config(text=self.lightning_note.cget("text") + " "
+                                       + i18n.t("health.lightning_wait", minutes=remaining))
+
+    def _show_space(self, data) -> None:
+        if not isinstance(data, dict) or not data.get("available"):
+            self.kp_value.config(text="—", fg=theme.MUTED)
+            self.space_note.config(text=i18n.t("health.space_no_data"))
+            self.space_aurora.config(text="")
+            self.space_alert.config(text="")
+            return
+        kp = data.get("kp")
+        if isinstance(kp, (int, float)):
+            color = (theme.EXTREME if kp >= 7 else theme.SEVERE if kp >= 5
+                     else theme.WARN if kp >= 4 else theme.OK)
+            self.kp_value.config(text=f"Kp {kp:.1f}", fg=color)
+            self.space_note.config(
+                text=i18n.t("health.space_level", level=str(data.get("kp_level") or "—"),
+                            scale=str(data.get("g_scale") or "G0")))
+        else:
+            self.kp_value.config(text="Kp —", fg=theme.MUTED)
+            self.space_note.config(text=i18n.t("health.space_no_kp"))
+        aurora = data.get("aurora_pct")
+        if isinstance(aurora, (int, float)):
+            self.space_aurora.config(text=i18n.t("health.space_aurora", pct=int(aurora)))
+        else:
+            self.space_aurora.config(text=i18n.t("health.space_aurora_none"))
+        alerts = data.get("alerts") or []
+        if alerts:
+            top = alerts[0] if isinstance(alerts[0], dict) else {}
+            self.space_alert.config(text=str(top.get("headline") or top.get("message") or ""))
+        else:
+            self.space_alert.config(text=i18n.t("health.space_no_alerts"))
 
     def _show_marine(self, marine, cur) -> None:
         mc = (marine or {}).get("current") or {}

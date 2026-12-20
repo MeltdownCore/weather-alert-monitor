@@ -257,11 +257,12 @@ def capture_settings(app, only):
     if page is None:
         raise RuntimeError("settings page did not open")
     sections = [w for w in page.scroll.inner.winfo_children() if isinstance(w, Section)]
-    if len(sections) != 12:
-        raise RuntimeError(f"expected 12 settings sections, found {len(sections)}")
+    if len(sections) != 15:
+        raise RuntimeError(f"expected 15 settings sections, found {len(sections)}")
     # SettingsView order: appearance, location, places, units, refresh,
-    # notifications, rules, mute, voice, sounds, windows, about.
-    sanitize_version_label(sections[11])
+    # notifications, rules, mute, voice, sounds, station, automation, phone,
+    # windows, about.
+    sanitize_version_label(sections[14])
 
     scroll_to(app, page)
     if want(only, "settings", "settings"):
@@ -272,7 +273,7 @@ def capture_settings(app, only):
         ("settings-rules", sections[6]),
         ("settings-mute", sections[7]),
         ("settings-sounds", sections[9]),
-        ("settings-app", sections[10]),
+        ("settings-app", sections[13]),
     )
     for name, widget in targets:
         if want(only, name, "settings"):

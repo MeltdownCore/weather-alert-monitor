@@ -144,8 +144,47 @@ def _draw_layer(target: Image.Image, lat: float, lon: float, width: int, height:
 
 
 # ---------------------------------------------------------------- compose
+def _colorblind_pixel(px):
+    """Map one radar pixel to a blue/orange/pink safe palette."""
+    r, g, b, a = px
+    if a < 8:
+        return px
+    import colorsys
+    h, s, v = colorsys.rgb_to_hsv(r / 255.0, g / 255.0, b / 255.0)
+    if s < 0.16:
+        stop = (235, 240, 245) if v > 0.85 else (190, 200, 212)
+    elif h >= 0.78:
+        stop = (204, 121, 167)      # pink/magenta: extreme
+    elif h < 0.055 or h >= 0.94:
+        stop = (213, 94, 0)         # vermillion: very heavy
+    elif h < 0.19:
+        stop = (230, 159, 0)        # orange: heavy
+    elif h < 0.47:
+        stop = (240, 228, 66)       # yellow: moderate
+    else:
+        stop = (86, 180, 233)       # sky blue: light
+    # Keep some of the original brightness so weak echoes stay soft.
+    mix_t = 0.35 + 0.65 * min(1.0, v * 1.15)
+    color = tuple(int(stop[i] * mix_t + 12 * (1 - mix_t)) for i in range(3))
+    return color + (a,)
+
+
+def apply_colorblind(img: Image.Image) -> Image.Image:
+    """Return a copy with a color-blind-safe radar palette."""
+    out = img.copy()
+    pixels = out.load()
+    w, h = out.size
+    for y in range(h):
+        for x in range(w):
+            px = pixels[x, y]
+            if px[3] >= 8:
+                pixels[x, y] = _colorblind_pixel(px)
+    return out
+
+
 def render(center_lat: float, center_lon: float, width: int, height: int, zoom: int,
-           radar: tuple[str, str] | None = None, marker: bool = True) -> Image.Image:
+           radar: tuple[str, str] | None = None, marker: bool = True,
+           colorblind: bool = False) -> Image.Image:
     """Compose one RGBA frame. radar = (host, path) or None."""
     width, height = max(64, int(width)), max(64, int(height))
     zoom = max(1, min(max_zoom(), int(zoom)))
@@ -165,6 +204,8 @@ def render(center_lat: float, center_lon: float, width: int, height: int, zoom: 
         layer = Image.new("RGBA", (width, height), (0, 0, 0, 0))
         _draw_layer(layer, center_lat, center_lon, width, height, zoom, min(zoom, max_zoom()),
                     lambda tx, ty: _radar_tile(host, path, zoom, tx, ty))
+        if colorblind:
+            layer = apply_colorblind(layer)
         base = Image.alpha_composite(base, layer)
 
     if marker:
@@ -202,8 +243,14 @@ def scale_bar(width: int, zoom: int, lat: float) -> tuple[int, str]:
     return 100, "10 m"
 
 
-def legend_colors() -> list[tuple[str, float]]:
-    """TWC-like radar intensity scale (light -> heavy)."""
+def legend_colors(colorblind: bool = False) -> list[tuple[str, float]]:
+    """Radar intensity scale (light -> heavy)."""
+    if colorblind:
+        return [
+            ("#A9D8F2", 0.05), ("#56B4E9", 0.18), ("#9FD8F0", 0.3),
+            ("#F0E442", 0.45), ("#E69F00", 0.6), ("#D55E00", 0.75),
+            ("#CC79A7", 0.9), ("#EDEFF2", 1.0),
+        ]
     return [
         ("#3EC1F0", 0.05), ("#1E86E8", 0.18), ("#2DBD6E", 0.3),
         ("#8AE234", 0.45), ("#FCE94F", 0.6), ("#FCAF3E", 0.75),

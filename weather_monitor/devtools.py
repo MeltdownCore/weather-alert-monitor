@@ -1097,7 +1097,8 @@ def _coverage(place: dict) -> dict:
 
 def build_combined_alerts(weather, place, nws=None, gdacs=None, spc=None, eccc=None,
                           air=None, settings=None, regional=None, store=None,
-                          active_key: str = "") -> list:
+                          active_key: str = "", lightning=None, space=None, station=None,
+                          extra_alerts=None) -> list:
     store = store if store is not None else _STORE
     key = _place_key(place)
     # The developer copy shows alerts for the active place only.
@@ -1109,7 +1110,8 @@ def build_combined_alerts(weather, place, nws=None, gdacs=None, spc=None, eccc=N
         try:
             found = list(ORIGINAL_BUILD_ALERTS(
                 weather, place, nws, gdacs, spc, eccc, air, settings=settings,
-                regional=regional))
+                regional=regional, lightning=lightning, space=space, station=station,
+                extra_alerts=extra_alerts))
         except Exception:
             found = []
     if store is not None:
@@ -1129,10 +1131,12 @@ def _active_key() -> str:
 
 
 def _build_alerts(weather, place, nws=None, gdacs=None, spc=None, eccc=None, air=None,
-                  settings=None, regional=None):
+                  settings=None, regional=None, lightning=None, space=None, station=None,
+                  extra_alerts=None):
     return build_combined_alerts(
         weather, place, nws, gdacs, spc, eccc, air, settings=settings,
-        regional=regional, store=_STORE, active_key=_active_key())
+        regional=regional, store=_STORE, active_key=_active_key(),
+        lightning=lightning, space=space, station=station, extra_alerts=extra_alerts)
 
 
 def _dev_check() -> dict:

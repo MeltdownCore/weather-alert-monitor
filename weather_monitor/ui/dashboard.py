@@ -5,7 +5,7 @@ import time
 import tkinter as tk
 from datetime import datetime, timedelta
 
-from .. import i18n, theme
+from .. import i18n, station, theme
 from ..utils import (clamp, fmt_pressure, fmt_speed, fmt_temp, human_time_ago, mix,
                      pressure_unit_label, short_place, speed_unit_label, temp_unit_label,
                      truncate)
@@ -13,7 +13,7 @@ from . import paint
 from .anim import Anim
 from .icons import draw_icon
 from .scene import Compass, Gauge, SceneState, Thermo, draw_scene, draw_weather_icon
-from .widgets import GradientCard, RoundCard, label, text_width
+from .widgets import GradientCard, RoundCard, ScrollFrame, label, text_width
 
 
 def temp_color(temp_c):
@@ -465,24 +465,226 @@ class ForecastStrip(RoundCard):
         self.best.config(text="  ·  ".join(parts))
 
 
+class HazardTimeline(RoundCard):
+    """48-hour hazard timeline: rain, wind, temperature, UV, air and pollen."""
+
+    def __init__(self, master, app):
+        super().__init__(master, radius=16, pad=12)
+        self.app = app
+        head = tk.Frame(self.body, bg=self.fill)
+        head.pack(fill="x")
+        label(head, i18n.t("hazard.title").upper(), 8, "bold", theme.MUTED,
+              bg=self.fill).pack(side="left")
+        self.note = label(head, "", 7, fg=theme.MUTED_DIM, bg=self.fill)
+        self.note.pack(side="right")
+        self.canvas = tk.Canvas(self.body, height=132, bg=self.fill,
+                                highlightthickness=0, bd=0)
+        self.canvas.pack(fill="x", expand=True, pady=(4, 0))
+        self.canvas.bind("<Configure>", lambda e: self._draw())
+        self._rows = []
+        self._now_index = 0
+        self._hours = 0
+
+    def refresh_data(self):
+        self._rows = []
+        self._hours = 0
+        place = self.app.settings.place
+        key = self.app.settings.place_key(place)
+        data = (self.app.place_data or {}).get(key) or {}
+        weather = data.get("weather") or self.app.weather or {}
+        hourly = weather.get("hourly") or {}
+        times = [str(t) for t in (hourly.get("time") or [])[:48]]
+        hours = len(times)
+        self._hours = hours
+        if hours == 0:
+            self.note.config(text=i18n.t("hazard.no_data"))
+            self._draw()
+            return
+        current_hour = str((weather.get("current") or {}).get("time") or times[0])[:13]
+        self._now_index = next((i for i, t in enumerate(times) if t[:13] >= current_hour), 0)
+
+        def series(name):
+            vals = hourly.get(name) or []
+            return [vals[i] if i < len(vals) and isinstance(vals[i], (int, float)) else None
+                    for i in range(hours)]
+
+        air = data.get("air") or {}
+        air_hourly = air.get("hourly") or {}
+        air_times = {str(t)[:13]: i for i, t in enumerate(air_hourly.get("time") or [])}
+
+        def air_series(names):
+            out = []
+            for stamp in times:
+                idx = air_times.get(stamp[:13])
+                best = None
+                if idx is not None:
+                    for name in names:
+                        vals = air_hourly.get(name) or []
+                        if idx < len(vals) and isinstance(vals[idx], (int, float)):
+                            best = max(best or 0, float(vals[idx]))
+                out.append(best)
+            return out
+
+        def rain_color(v, i, prob=None):
+            if prob is not None and prob >= 50:
+                return theme.ACCENT if prob < 70 else theme.WARN
+            if v is None:
+                return None
+            if v >= 10:
+                return theme.EXTREME
+            if v >= 5:
+                return theme.SEVERE
+            if v >= 1:
+                return theme.WARN
+            if v >= 0.2:
+                return theme.ACCENT
+            return None
+
+        precip = series("precip")
+        prob = series("prob")
+        rain_vals = []
+        for i in range(hours):
+            p = prob[i]
+            rain_vals.append((precip[i], p))
+        rows = [
+            (i18n.t("hazard.rain"), rain_vals,
+             lambda pair: rain_color(pair[0], 0, pair[1])),
+        ]
+        rows.append((i18n.t("hazard.wind"), series("gust"),
+                     lambda v: (theme.EXTREME if v >= 100 else theme.SEVERE if v >= 75
+                                else theme.WARN if v >= 50 else theme.ACCENT if v >= 35 else None)))
+        temp = series("feels") if any(v is not None for v in series("feels")) else series("temp")
+        rows.append((i18n.t("hazard.temp"), temp,
+                     lambda v: (theme.EXTREME if v >= 40 else theme.SEVERE if v >= 35
+                                else "#5AA9FF" if v <= -15 else theme.ACCENT if v <= 0 else None)))
+        rows.append((i18n.t("hazard.uv"), series("uv"),
+                     lambda v: (theme.EXTREME if v >= 11 else theme.SEVERE if v >= 8
+                                else theme.WARN if v >= 6 else None)))
+        air_vals = air_series(("us_aqi", "european_aqi"))
+        rows.append((i18n.t("hazard.air"), air_vals,
+                     lambda v: (theme.EXTREME if v >= 200 else theme.SEVERE if v >= 150
+                                else theme.WARN if v >= 100 else None)))
+        pollen_names = [str(p) for p in (self.app.settings.get("allergens", []) or [])]
+        pollen_vals = air_series(pollen_names) if pollen_names else [None] * hours
+        if any(v is not None for v in pollen_vals):
+            rows.append((i18n.t("hazard.pollen"), pollen_vals,
+                         lambda v: theme.SEVERE if v >= 200 else theme.WARN if v >= 50 else None))
+        self._rows = rows
+        self.note.config(text=i18n.t("hazard.window", hours=hours))
+        self._draw()
+
+    def _draw(self):
+        c = self.canvas
+        c.delete("all")
+        w = c.winfo_width()
+        if w < 80:
+            return
+        if not self._rows or not self._hours:
+            c.create_text(w / 2, 54, text=i18n.t("hazard.no_data"),
+                          font=theme.font(8), fill=theme.MUTED_DIM)
+            return
+        left = 74
+        right = 8
+        top = 4
+        row_h = 13
+        gap = 5
+        span = max(1, w - left - right)
+        cell = span / max(1, self._hours)
+        for r, (name, values, color_fn) in enumerate(self._rows):
+            y = top + r * (row_h + gap)
+            c.create_text(2, y + row_h / 2, text=name, anchor="w", font=theme.font(7),
+                          fill=theme.MUTED)
+            c.create_rectangle(left, y, left + span, y + row_h, fill=theme.CARD_HI, outline="")
+            for i in range(self._hours):
+                v = values[i] if i < len(values) else None
+                try:
+                    color = color_fn(v) if v is not None else None
+                except Exception:
+                    color = None
+                if color:
+                    x0 = left + i * cell
+                    c.create_rectangle(x0, y, x0 + max(2, cell - 1), y + row_h,
+                                       fill=color, outline="")
+            # hour ticks every 12 hours
+            for i in range(0, self._hours, 12):
+                x = left + i * cell
+                c.create_line(x, y, x, y + row_h, fill=theme.BG, width=1)
+        # current-hour marker
+        x_now = left + self._now_index * cell
+        bottom = top + len(self._rows) * (row_h + gap)
+        c.create_line(x_now, top - 2, x_now, bottom, fill=theme.TEXT, width=1, dash=(2, 2))
+        c.create_text(min(w - 4, x_now + 4), 0, text=i18n.t("hazard.now"), anchor="nw",
+                      font=theme.font(6, "bold"), fill=theme.TEXT)
+
+
+class StationStrip(RoundCard):
+    """One-line live summary from the home weather station."""
+
+    def __init__(self, master, app):
+        super().__init__(master, radius=16, pad=12)
+        self.app = app
+        head = tk.Frame(self.body, bg=self.fill)
+        head.pack(fill="x")
+        icon = tk.Canvas(head, width=18, height=18, bg=self.fill, highlightthickness=0, bd=0)
+        icon.pack(side="left")
+        draw_icon(icon, "home", 9, 9, 15, "#5FD3C4", 1.7)
+        label(head, i18n.t("station.title").upper(), 8, "bold", theme.MUTED,
+              bg=self.fill).pack(side="left", padx=(6, 0))
+        self.note = label(head, "", 7, fg=theme.MUTED_DIM, bg=self.fill)
+        self.note.pack(side="right")
+        self.value = label(self.body, "", 10, "bold", theme.TEXT_SOFT, bg=self.fill,
+                           anchor="w", justify="left")
+        self.value.pack(fill="x", anchor="w", pady=(4, 0))
+
+    def refresh_data(self):
+        cfg = self.app.settings.get("station", {}) or {}
+        if not cfg.get("enabled") or not str(cfg.get("source") or "").strip():
+            self.note.config(text=i18n.t("station.off"))
+            self.value.config(text=i18n.t("station.off_note"), fg=theme.MUTED)
+            return
+        data = getattr(self.app, "station_data", None)
+        if not isinstance(data, dict):
+            self.note.config(text=i18n.t("station.waiting"))
+            self.value.config(text=i18n.t("station.waiting_note"), fg=theme.MUTED)
+            return
+        if data.get("ok") is False:
+            self.note.config(text=i18n.t("station.error"))
+            self.value.config(text=str(data.get("error") or i18n.t("station.error")),
+                              fg=theme.WARN)
+            return
+        summary = station.station_summary(data, self.app.settings.temp_unit(),
+                                          self.app.settings.wind_unit())
+        extras = []
+        if isinstance(data.get("humidity"), (int, float)):
+            extras.append(f"{data['humidity']:.0f}% RH")
+        if isinstance(data.get("pressure_hpa"), (int, float)):
+            extras.append(f"{data['pressure_hpa']:.0f} hPa")
+        if isinstance(data.get("rain_mm"), (int, float)) and "mm" not in summary:
+            extras.append(f"{data['rain_mm']:.1f} mm")
+        self.value.config(text=(" · ".join([summary] + extras) or i18n.t("station.no_values")),
+                          fg=theme.TEXT if station.is_fresh(data) else theme.WARN)
+        tag = i18n.t("station.fresh") if station.is_fresh(data) else i18n.t("station.stale")
+        self.note.config(text=tag)
+
+
 class DashboardPage(tk.Frame):
     def __init__(self, master, app):
         super().__init__(master, bg=theme.BG)
         self.app = app
-        self.grid_columnconfigure(0, weight=1)
-        self.grid_rowconfigure(1, weight=4, minsize=210)
-        self.grid_rowconfigure(2, weight=0, minsize=134)
-        self.grid_rowconfigure(3, weight=3, minsize=200)
+        self.scroll = ScrollFrame(self, bg=theme.BG)
+        self.scroll.pack(fill="both", expand=True)
+        content = self.scroll.inner
+        content.grid_columnconfigure(0, weight=1)
 
-        self.alert_strip = AlertStrip(self, app)
+        self.alert_strip = AlertStrip(content, app)
         self.alert_strip.grid(row=0, column=0, sticky="ew", pady=(0, 8))
         self.alert_strip.grid_propagate(False)
 
-        self.hero = HeroCard(self, app)
+        self.hero = HeroCard(content, app)
         self.hero.configure(height=250)
-        self.hero.grid(row=1, column=0, sticky="nsew", pady=(0, 8))
+        self.hero.grid(row=1, column=0, sticky="ew", pady=(0, 8))
 
-        metrics = tk.Frame(self, bg=theme.BG, height=134)
+        metrics = tk.Frame(content, bg=theme.BG, height=134)
         metrics.grid(row=2, column=0, sticky="nsew", pady=(0, 8))
         metrics.grid_propagate(False)
         metrics.grid_rowconfigure(0, weight=1)
@@ -497,8 +699,12 @@ class DashboardPage(tk.Frame):
         for i, card in enumerate((self.m_feels, self.m_humidity, self.m_wind, self.m_pressure)):
             card.grid(row=0, column=i, sticky="nsew", padx=(0 if i == 0 else 10, 0))
 
-        self.forecast = ForecastStrip(self, app)
-        self.forecast.grid(row=3, column=0, sticky="nsew", pady=(0, 8))
+        self.hazard = HazardTimeline(content, app)
+        self.hazard.grid(row=3, column=0, sticky="ew", pady=(0, 8))
+        self.forecast = ForecastStrip(content, app)
+        self.forecast.grid(row=4, column=0, sticky="ew", pady=(0, 8))
+        self.station_strip = StationStrip(content, app)
+        self.station_strip.grid(row=5, column=0, sticky="ew", pady=(0, 12))
         self._shown = False
 
     # ------------------------------------------------------------------
@@ -515,8 +721,11 @@ class DashboardPage(tk.Frame):
     def refresh_data(self):
         self.alert_strip.refresh_data()
         self.hero.refresh_data()
+        self.hazard.refresh_data()
         self.forecast.refresh_data()
+        self.station_strip.refresh_data()
         self._refresh_metrics()
+        self.after(30, self.scroll.bind_children_wheel)
 
     def _refresh_metrics(self):
         weather = self.app.weather

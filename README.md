@@ -17,7 +17,9 @@ No account. No API key. No payment. No tracking.
 
 ![Dashboard](docs/screenshots/dashboard.png)
 
-## What is new in 1.3
+## What is new in 1.4 and 1.3
+
+**1.4.0:** forecast-change alerts; event weather watch with a Plans page; a lightning proximity tracker; an All places watch board; a forecast report card; a storm evidence log with HTML reports; a 48-hour hazard timeline; a local read-only phone view with QR code; home weather station input; a local automation webhook trigger; allergen-only pollen alerts; a color-blind radar palette; storm preparation checklists; and space weather and aurora alerts from NOAA SWPC.
 
 **1.3.4:** official MeteoAlarm warnings for 38 European countries and Bureau of Meteorology warnings for Australia; measured station values in the weather diary from Meteostat; a local diagnostics log with **Copy diagnostics**; the trailer link in the app; Portuguese, Italian, Dutch and Polish; the developer copy; and automated GitHub releases from version tags.
 
@@ -77,6 +79,12 @@ No account. No API key. No payment. No tracking.
 - A seasonal mute for one alert type, with an optional end date.
 - Travel mode for another saved place, with automatic return.
 - A notification log that says why each alert did or did not send a popup.
+- Forecast-change alerts when the saved daily forecast changes.
+- Event weather watch and alerts up to 48 hours before an event (Plans page).
+- Lightning proximity tracker and nearby-strike alerts (Americas and Atlantic).
+- Space weather and aurora alerts from NOAA SWPC.
+- Storm preparation checklists and a storm evidence log with HTML report export.
+- Local automation webhook triggers for new alerts.
 
 ### Weather
 
@@ -92,12 +100,19 @@ No account. No API key. No payment. No tracking.
 - A comparison with the 2016–2025 average for the week.
 - A dry daylight window for the next 12 hours.
 - Warning polygons and disaster circles on the radar.
+- Color-blind radar color palette option.
+- 48-hour hazard timeline on the Dashboard.
+- Forecast report card with forecast error and rain timing.
+- All places watch board with a card for every saved place.
+- Home weather station readings and a read-only phone view with QR code.
 
 ### Health
 
 - Air quality: European AQI, US AQI, PM2.5, PM10 and ozone.
 - Pollen: grass, birch, alder, olive, ragweed and mugwort where the data exists
-  (Europe).
+  (Europe), with switches to show and alert only your allergens.
+- Lightning proximity tracker with nearby counts and safe timer (Americas and Atlantic).
+- Space weather: Kp index, G scale, local aurora chance and SWPC alerts.
 - 24-hour air quality chart and a 3-day pollen outlook.
 - UV index with a short advice line.
 - Visibility and dew point.

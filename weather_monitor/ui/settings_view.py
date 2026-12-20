@@ -14,8 +14,8 @@ from datetime import date, timedelta
 from pathlib import Path
 from tkinter import colorchooser, filedialog, messagebox
 
-from .. import (api, autostart, config, diagnostics, diary, i18n, sounds, theme, toasts, updater,
-                voice)
+from .. import (api, automation, autostart, config, diagnostics, diary, i18n, phoneview, qr,
+                sounds, station, theme, toasts, updater, voice)
 from ..store import _merge, clear_history, clear_notification_log
 from ..utils import mix
 from . import paint
@@ -468,6 +468,10 @@ class SettingsPage(tk.Frame):
              ("reduced", i18n.t("settings.motion_reduced"))],
             "reduced" if self.app.settings.get("reduce_motion", False) else "full",
             self._set_motion)
+        radar_cfg = self.app.settings.get("radar", {}) or {}
+        self.cb_toggle = self._toggle_row(
+            look, i18n.t("settings.colorblind"), bool(radar_cfg.get("colorblind", False)),
+            self._set_colorblind)
 
         # ---------------- location
         loc = Section(wrap, i18n.t("settings.location"), "Any place on Earth", "pin")
@@ -597,6 +601,7 @@ class SettingsPage(tk.Frame):
                    width=36, height=20, bg=notif.fill).pack(side="left", padx=(8, 0))
         grid.grid_columnconfigure(0, weight=1, uniform="types")
         grid.grid_columnconfigure(1, weight=1, uniform="types")
+        grid.grid_columnconfigure(2, weight=1, uniform="types")
 
         quiet = self.app.settings.get("quiet_hours", {}) or {}
         quiet_row = tk.Frame(notif.content, bg=notif.fill)
@@ -768,6 +773,103 @@ class SettingsPage(tk.Frame):
             row.pack(fill="x", pady=4)
             self.sound_rows.append(row)
 
+        # ---------------- home weather station
+        st_cfg = self.app.settings.get("station", {}) or {}
+        stsec = Section(wrap, i18n.t("settings.station"), i18n.t("settings.station_note"),
+                        "home", "#5FD3C4")
+        stsec.pack(fill="x", pady=(0, 12))
+        self.station_toggle = self._toggle_row(stsec, i18n.t("settings.station_enabled"),
+                                               bool(st_cfg.get("enabled")),
+                                               self._set_station_enabled)
+        st_row = tk.Frame(stsec.content, bg=stsec.fill)
+        st_row.pack(fill="x", pady=(6, 0))
+        label(st_row, i18n.t("settings.station_source"), 8, fg=theme.MUTED,
+              bg=stsec.fill).pack(side="left")
+        self.station_var = tk.StringVar(value=str(st_cfg.get("source") or ""))
+        self.station_entry = tk.Entry(st_row, textvariable=self.station_var, width=42,
+                                      bg=theme.CARD_HI, fg=theme.TEXT,
+                                      insertbackground=theme.ACCENT, relief="flat",
+                                      highlightthickness=1, highlightbackground=theme.BORDER,
+                                      highlightcolor=theme.ACCENT, font=theme.font(9))
+        self.station_entry.pack(side="left", padx=(8, 8), fill="x", expand=True)
+        PillButton(st_row, i18n.t("common.save"), command=self._save_station,
+                   height=28, variant="soft", font=theme.font(8, "bold")).pack(side="left")
+        PillButton(st_row, i18n.t("common.test"), command=self._test_station,
+                   height=28, variant="ghost", font=theme.font(8, "bold")).pack(side="left", padx=(6, 0))
+        self.station_status = label(stsec.content, "", 8, fg=theme.MUTED, bg=stsec.fill,
+                                    wraplength=760, justify="left")
+        self.station_status.pack(anchor="w", pady=(6, 0))
+        label(stsec.content, i18n.t("settings.station_formats"), 7, fg=theme.MUTED_DIM,
+              bg=stsec.fill, wraplength=760, justify="left").pack(anchor="w", pady=(2, 0))
+
+        # ---------------- local automation
+        auto_cfg = self.app.settings.get("automation", {}) or {}
+        auto_sec = Section(wrap, i18n.t("settings.automation"), i18n.t("settings.automation_note"),
+                           "link", "#FFB35C")
+        auto_sec.pack(fill="x", pady=(0, 12))
+        self.automation_toggle = self._toggle_row(
+            auto_sec, i18n.t("settings.automation_enabled"),
+            bool(auto_cfg.get("enabled")), self._set_automation_enabled)
+        au_row = tk.Frame(auto_sec.content, bg=auto_sec.fill)
+        au_row.pack(fill="x", pady=(6, 0))
+        label(au_row, i18n.t("settings.automation_url"), 8, fg=theme.MUTED,
+              bg=auto_sec.fill).pack(side="left")
+        self.automation_var = tk.StringVar(value=str(auto_cfg.get("url") or ""))
+        tk.Entry(au_row, textvariable=self.automation_var, width=46, bg=theme.CARD_HI,
+                 fg=theme.TEXT, insertbackground=theme.ACCENT, relief="flat",
+                 highlightthickness=1, highlightbackground=theme.BORDER,
+                 highlightcolor=theme.ACCENT, font=theme.font(9)).pack(
+            side="left", padx=(8, 8), fill="x", expand=True)
+        PillButton(au_row, i18n.t("common.save"), command=self._save_automation,
+                   height=28, variant="soft", font=theme.font(8, "bold")).pack(side="left")
+        PillButton(au_row, i18n.t("common.test"), command=self._test_automation,
+                   height=28, variant="ghost", font=theme.font(8, "bold")).pack(side="left", padx=(6, 0))
+        self.automation_seg = self._segment_row(
+            auto_sec, i18n.t("settings.automation_severity"),
+            [("minor", "All"), ("moderate", "Moderate+"), ("severe", "Severe+"),
+             ("extreme", "Extreme")],
+            str(auto_cfg.get("min_severity") or "severe"), self._set_automation_severity)
+        self.automation_status = label(auto_sec.content, "", 8, fg=theme.MUTED,
+                                       bg=auto_sec.fill, wraplength=760, justify="left")
+        self.automation_status.pack(anchor="w", pady=(6, 0))
+
+        # ---------------- phone view
+        ph_cfg = self.app.settings.get("phone_view", {}) or {}
+        ph_sec = Section(wrap, i18n.t("settings.phone_view"), i18n.t("settings.phone_view_note"),
+                         "phone", "#B98CFF")
+        ph_sec.pack(fill="x", pady=(0, 12))
+        self.phone_toggle = self._toggle_row(ph_sec, i18n.t("settings.phone_enabled"),
+                                             bool(ph_cfg.get("enabled")),
+                                             self._set_phone_enabled)
+        ph_row = tk.Frame(ph_sec.content, bg=ph_sec.fill)
+        ph_row.pack(fill="x", pady=(6, 0))
+        label(ph_row, i18n.t("settings.phone_port"), 8, fg=theme.MUTED,
+              bg=ph_sec.fill).pack(side="left")
+        self.phone_port_var = tk.StringVar(value=str(int(ph_cfg.get("port") or 8765)))
+        tk.Entry(ph_row, textvariable=self.phone_port_var, width=7, bg=theme.CARD_HI,
+                 fg=theme.TEXT, insertbackground=theme.ACCENT, relief="flat",
+                 highlightthickness=1, highlightbackground=theme.BORDER,
+                 highlightcolor=theme.ACCENT, font=theme.font(9), justify="center").pack(
+            side="left", padx=(8, 8))
+        PillButton(ph_row, i18n.t("common.save"), command=self._save_phone_port,
+                   height=28, variant="soft", font=theme.font(8, "bold")).pack(side="left")
+        self.phone_copy_btn = PillButton(ph_row, i18n.t("settings.phone_copy"),
+                                         command=self._copy_phone_url, height=28,
+                                         variant="ghost", font=theme.font(8, "bold"))
+        self.phone_copy_btn.pack(side="left", padx=(6, 0))
+        self.phone_status = label(ph_sec.content, "", 8, fg=theme.MUTED, bg=ph_sec.fill,
+                                  wraplength=760, justify="left")
+        self.phone_status.pack(anchor="w", pady=(6, 0))
+        self.phone_url_label = label(ph_sec.content, "", 8, "bold", theme.ACCENT,
+                                     bg=ph_sec.fill, wraplength=760, justify="left")
+        self.phone_url_label.pack(anchor="w", pady=(2, 0))
+        self.qr_label = tk.Label(ph_sec.content, text="", bg=ph_sec.fill, fg=theme.MUTED)
+        self.qr_label.pack(anchor="w", pady=(8, 0))
+        self._qr_photo = None
+        self._qr_url = ""
+        label(ph_sec.content, i18n.t("settings.phone_note"), 7, fg=theme.MUTED_DIM,
+              bg=ph_sec.fill, wraplength=760, justify="left").pack(anchor="w", pady=(2, 0))
+
         # ---------------- windows and app
         win = Section(wrap, i18n.t("settings.windows"), "", "settings", "#5FD3C4")
         win.pack(fill="x", pady=(0, 12))
@@ -923,6 +1025,233 @@ class SettingsPage(tk.Frame):
         self.app.settings.set("reduce_motion", value == "reduced")
         self.app.settings.save()
         self.app.set_reduce_motion(value == "reduced")
+
+    def _set_colorblind(self, value):
+        radar_cfg = dict(self.app.settings.get("radar", {}) or {})
+        radar_cfg["colorblind"] = bool(value)
+        self.app.settings.set("radar", radar_cfg)
+        self.app.settings.save()
+        self.app._broadcast()
+
+    # ------------------------------------------------------------ station / automation / phone
+    def _set_station_enabled(self, value):
+        cfg = dict(self.app.settings.get("station", {}) or {})
+        cfg["enabled"] = bool(value)
+        self.app.settings.set("station", cfg)
+        self.app.settings.save()
+        self._update_station_status()
+        if value:
+            self._save_station(quiet=True)
+        try:
+            self.app.request_refresh()
+        except Exception:
+            pass
+
+    def _save_station(self, quiet=False):
+        cfg = dict(self.app.settings.get("station", {}) or {})
+        source = self.station_var.get().strip()
+        cfg["source"] = source
+        self.app.settings.set("station", cfg)
+        self.app.settings.save()
+        self._update_station_status()
+        if source and (not quiet or cfg.get("enabled")):
+            try:
+                self.app.request_refresh()
+            except Exception:
+                pass
+        elif not source and not quiet:
+            self.station_status.config(text=i18n.t("station.need_source"), fg=theme.WARN)
+
+    def _update_station_status(self):
+        if not hasattr(self, "station_status"):
+            return
+        cfg = self.app.settings.get("station", {}) or {}
+        if not cfg.get("enabled"):
+            self.station_status.config(text=i18n.t("station.off"), fg=theme.MUTED)
+            return
+        if not str(cfg.get("source") or "").strip():
+            self.station_status.config(text=i18n.t("station.need_source"), fg=theme.WARN)
+            return
+        data = getattr(self.app, "station_data", None)
+        if not isinstance(data, dict):
+            self.station_status.config(text=i18n.t("station.waiting"), fg=theme.MUTED)
+            return
+        if data.get("ok") is False:
+            self.station_status.config(text=i18n.t("station.error_detail",
+                                                  error=str(data.get("error") or "?")[:200]),
+                                       fg=theme.WARN)
+            return
+        summary = station.station_summary(data, self.app.settings.temp_unit(),
+                                          self.app.settings.wind_unit())
+        tag = i18n.t("station.fresh") if station.is_fresh(data) else i18n.t("station.stale")
+        self.station_status.config(text=f"{tag}: {summary or i18n.t('station.no_values')}",
+                                   fg=theme.OK if station.is_fresh(data) else theme.WARN)
+
+    def _test_station(self):
+        source = self.station_var.get().strip()
+        if not source:
+            self.station_status.config(text=i18n.t("station.need_source"), fg=theme.WARN)
+            return
+        self.station_status.config(text=i18n.t("station.testing"), fg=theme.MUTED)
+
+        def work():
+            data = station.fetch_station(source, timeout=6.0)
+            self._ui(lambda: self._station_test_done(data))
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def _station_test_done(self, data):
+        if not data.get("ok"):
+            self.station_status.config(text=i18n.t("station.error_detail",
+                                                  error=str(data.get("error") or "?")[:200]),
+                                       fg=theme.WARN)
+            return
+        summary = station.station_summary(data, self.app.settings.temp_unit(),
+                                          self.app.settings.wind_unit())
+        self.station_status.config(text=i18n.t("station.test_ok", summary=summary or "—"),
+                                   fg=theme.OK)
+
+    def _set_automation_enabled(self, value):
+        cfg = dict(self.app.settings.get("automation", {}) or {})
+        cfg["enabled"] = bool(value)
+        self.app.settings.set("automation", cfg)
+        self.app.settings.save()
+
+    def _save_automation(self, quiet=False):
+        cfg = dict(self.app.settings.get("automation", {}) or {})
+        url = self.automation_var.get().strip()
+        if url:
+            ok, detail = automation.validate_url(url)
+            if not ok:
+                self.automation_status.config(text=detail, fg=theme.WARN)
+                return
+        cfg["url"] = url
+        self.app.settings.set("automation", cfg)
+        self.app.settings.save()
+        if not quiet:
+            self.automation_status.config(
+                text=i18n.t("automation.saved") if url else "", fg=theme.OK)
+
+    def _set_automation_severity(self, value):
+        cfg = dict(self.app.settings.get("automation", {}) or {})
+        cfg["min_severity"] = value
+        self.app.settings.set("automation", cfg)
+        self.app.settings.save()
+
+    def _test_automation(self):
+        cfg = dict(self.app.settings.get("automation", {}) or {})
+        url = self.automation_var.get().strip()
+        ok, detail = automation.validate_url(url)
+        if not ok:
+            self.automation_status.config(text=detail, fg=theme.WARN)
+            return
+        cfg["url"] = url
+        self.app.settings.set("automation", cfg)
+        self.app.settings.save()
+        self.automation_status.config(text=i18n.t("automation.sending"), fg=theme.MUTED)
+
+        def work():
+            sent, result = automation.send_test(url)
+            self._ui(lambda: self._automation_test_done(sent, result))
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def _automation_test_done(self, ok, detail):
+        if ok:
+            self.automation_status.config(text=i18n.t("automation.test_ok"), fg=theme.OK)
+        else:
+            self.automation_status.config(text=i18n.t("automation.test_failed", error=str(detail)[:160]),
+                                          fg=theme.WARN)
+
+    def _set_phone_enabled(self, value):
+        cfg = dict(self.app.settings.get("phone_view", {}) or {})
+        cfg["enabled"] = bool(value)
+        self.app.settings.set("phone_view", cfg)
+        self.app.settings.save()
+        try:
+            self.app._sync_phone_view()
+        except Exception as exc:
+            self.phone_status.config(text=str(exc), fg=theme.WARN)
+        self._refresh_phone()
+
+    def _save_phone_port(self, quiet=False):
+        cfg = dict(self.app.settings.get("phone_view", {}) or {})
+        try:
+            port = int(str(self.phone_port_var.get()).strip())
+            if not 1024 <= port <= 65535:
+                raise ValueError
+        except ValueError:
+            self.phone_status.config(text=i18n.t("settings.phone_bad_port"), fg=theme.WARN)
+            return
+        cfg["port"] = port
+        self.app.settings.set("phone_view", cfg)
+        self.app.settings.save()
+        try:
+            self.app._sync_phone_view()
+        except Exception:
+            pass
+        self._refresh_phone()
+
+    def _copy_phone_url(self):
+        server = getattr(self.app, "phone_server", None)
+        if server is None or not server.is_running():
+            return
+        url = server.url()
+        try:
+            self.clipboard_clear()
+            self.clipboard_append(url)
+            self.update_idletasks()
+            self.phone_status.config(text=i18n.t("settings.phone_copied"), fg=theme.OK)
+        except Exception:
+            pass
+
+    def _refresh_phone(self):
+        if not hasattr(self, "phone_status"):
+            return
+        cfg = self.app.settings.get("phone_view", {}) or {}
+        if not cfg.get("enabled"):
+            self.phone_status.config(text=i18n.t("settings.phone_off"), fg=theme.MUTED)
+            self.phone_url_label.config(text="")
+            self.qr_label.config(image="", text="")
+            self._qr_photo = None
+            self._qr_url = ""
+            return
+        server = getattr(self.app, "phone_server", None)
+        if server is None or not server.is_running():
+            error = getattr(server, "error", "") if server is not None else ""
+            self.phone_status.config(
+                text=i18n.t("settings.phone_failed", error=str(error or "port in use")[:160]),
+                fg=theme.WARN)
+            self.phone_url_label.config(text="")
+            self.qr_label.config(image="", text="")
+            self._qr_photo = None
+            self._qr_url = ""
+            return
+        url = server.url()
+        self.phone_status.config(text=i18n.t("settings.phone_running"), fg=theme.OK)
+        self.phone_url_label.config(text=url)
+        if url != self._qr_url:
+            try:
+                from PIL import ImageTk
+                image = qr.qr_image(url, box_size=3, border=2)
+                self._qr_photo = ImageTk.PhotoImage(image)
+                self.qr_label.config(image=self._qr_photo, text="")
+                self._qr_url = url
+            except Exception as exc:
+                self.qr_label.config(image="", text=str(exc))
+
+    def _update_automation_status(self):
+        if not hasattr(self, "automation_status"):
+            return
+        cfg = self.app.settings.get("automation", {}) or {}
+        if cfg.get("enabled") and str(cfg.get("url") or "").strip():
+            ok, detail = automation.validate_url(str(cfg.get("url")))
+            if ok:
+                self.automation_status.config(text=i18n.t("automation.ready"), fg=theme.OK)
+            else:
+                self.automation_status.config(text=detail, fg=theme.WARN)
+        elif not str(cfg.get("url") or "").strip():
+            self.automation_status.config(text=i18n.t("automation.off"), fg=theme.MUTED)
 
     def _pick_theme(self, key):
         if key == "custom":
@@ -1802,6 +2131,9 @@ class SettingsPage(tk.Frame):
         self._render_places()
         if self._travel_signature() != getattr(self, "_travel_sig", None):
             self._render_travel()
+        self._update_station_status()
+        self._update_automation_status()
+        self._refresh_phone()
 
     def on_show(self):
         self.refresh_ui()

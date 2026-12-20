@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import tkinter as tk
 
-from .. import i18n, theme
+from .. import diary, i18n, theme
 from ..utils import (clamp, day_name, fmt_speed, fmt_temp, hour_label, mix, speed_unit_label,
                      temp_unit_label)
 from . import paint
@@ -143,6 +143,9 @@ class ForecastPage(tk.Frame):
         self.climate_note = label(list_card.body, "", 8, fg=theme.TEXT_SOFT, bg=list_card.fill,
                                   justify="left", anchor="w")
         self.climate_note.pack(fill="x", pady=(2, 0))
+        self.report = label(list_card.body, "", 8, "bold", theme.ACCENT2, bg=list_card.fill,
+                            justify="left", anchor="w")
+        self.report.pack(fill="x", pady=(3, 0))
         self.scroll = ScrollFrame(list_card.body, bg=list_card.fill)
         self.scroll.pack(fill="both", expand=True, pady=(6, 0))
         self.rows = []
@@ -203,6 +206,7 @@ class ForecastPage(tk.Frame):
         self.s_sun.sub.config(text="local time")
         self._show_confidence(daily)
         self._show_climate(daily)
+        self._show_report_card()
 
         week_lo = min((t for t in (daily.get("tmin") or []) if t is not None), default=0)
         week_hi = max((t for t in (daily.get("tmax") or []) if t is not None), default=1)
@@ -228,6 +232,33 @@ class ForecastPage(tk.Frame):
                                else theme.WARN if conf.get("level") == "medium"
                                else theme.EXTREME if conf else theme.MUTED_DIM),
             }, (week_lo, week_hi))
+
+    def _show_report_card(self):
+        place = self.app.settings.place
+        card = diary.report_card(place, 7)
+        days = card.get("days") or 0
+        if not days or card.get("high_mae") is None:
+            self.report.config(text=i18n.t("forecast.report_wait"))
+            return
+        unit = self.app.settings.temp_unit()
+        factor = 9 / 5 if unit == "f" else 1.0
+        wind_unit = self.app.settings.wind_unit()
+        parts = [i18n.t("forecast.report_days", days=days)]
+        parts.append(i18n.t("forecast.report_high",
+                            value=f"{card['high_mae'] * factor:.1f}"))
+        if card.get("low_mae") is not None:
+            parts.append(i18n.t("forecast.report_low",
+                                value=f"{card['low_mae'] * factor:.1f}"))
+        if card.get("rain_mae") is not None:
+            parts.append(i18n.t("forecast.report_rain", value=f"{card['rain_mae']:.1f}"))
+        if card.get("wind_mae") is not None:
+            parts.append(i18n.t("forecast.report_wind",
+                                value=f"{fmt_speed(card['wind_mae'], wind_unit)}",
+                                unit=speed_unit_label(wind_unit)))
+        if card.get("rain_hit_pct") is not None:
+            parts.append(i18n.t("forecast.report_hits",
+                                value=f"{card['rain_hit_pct']:.0f}"))
+        self.report.config(text=" ".join(parts))
 
     def _conf_day(self, date):
         data = self.app.confidence or {}

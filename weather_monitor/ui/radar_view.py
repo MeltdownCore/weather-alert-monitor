@@ -64,6 +64,7 @@ class RadarPage(tk.Frame):
         self.grid_columnconfigure(0, weight=1)
         self.grid_rowconfigure(1, weight=1)
         self.zoom = int(app.settings.get("radar.zoom", 6) or 6)
+        self.colorblind = bool(app.settings.get("radar.colorblind", False))
         self.center = self._place_center()
         self.frames = []
         self.index = 0
@@ -196,7 +197,7 @@ class RadarPage(tk.Frame):
         w, h = self._map_size()
         frame = self.frames[idx]
         gen = self.gen
-        key = (self.zoom, *self._place_center_int(), w, h)
+        key = (self.zoom, *self._place_center_int(), w, h, self.colorblind)
         self.cache_key = key
         self.pending.add(idx)
         threading.Thread(target=self._render_worker,
@@ -205,7 +206,8 @@ class RadarPage(tk.Frame):
 
     def _base_worker(self, gen, w, h, zoom, center):
         try:
-            img = radar.render(center[0], center[1], w, h, zoom, radar=None)
+            img = radar.render(center[0], center[1], w, h, zoom, radar=None,
+                               colorblind=self.colorblind)
         except Exception:
             img = None
         self.app.queue.put(("radar_base", 0, (gen, img)))
@@ -223,7 +225,8 @@ class RadarPage(tk.Frame):
 
     def _render_worker(self, gen, idx, frame, w, h, zoom, center):
         try:
-            img = radar.render(center[0], center[1], w, h, zoom, radar=frame)
+            img = radar.render(center[0], center[1], w, h, zoom, radar=frame,
+                               colorblind=self.colorblind)
         except Exception:
             img = None
         self.app.queue.put(("radar_frame", 0, (gen, idx, img)))
@@ -293,7 +296,7 @@ class RadarPage(tk.Frame):
         c.create_text(lx, ly - 2, text="RAIN INTENSITY", anchor="w", font=theme.font(7, "bold"),
                       fill=theme.MUTED, tags="hud")
         sw = 24
-        for i, (color, _) in enumerate(radar.legend_colors()):
+        for i, (color, _) in enumerate(radar.legend_colors(self.colorblind)):
             c.create_rectangle(lx + i * sw, ly + 8, lx + i * sw + sw - 1, ly + 18, fill=color,
                                outline="", tags="hud")
         c.create_text(lx, ly + 26, text="light", anchor="w", font=theme.font(6),
@@ -587,6 +590,10 @@ class RadarPage(tk.Frame):
 
     def refresh_data(self):
         self.place_chip.set(short_place(self.app.settings.place), theme.ACCENT)
+        colorblind = bool(self.app.settings.get("radar.colorblind", False))
+        if colorblind != self.colorblind:
+            self.colorblind = colorblind
+            self._reload_view()
         self._update_caption()
         w, h = self._map_size()
         self._draw_warnings(w, h)

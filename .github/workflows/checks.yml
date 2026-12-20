@@ -17,7 +17,7 @@ jobs:
       - name: Install Pillow
         run: python -m pip install --quiet pillow
       - name: Compile
-        run: python -m compileall -q weather_monitor main.py main_dev.py tools/check_130_features.py tools/check_130_delivery.py tools/check_131_close.py tools/check_133_admin_start.py tools/check_dev_copy.py tools/check_followups.py
+        run: python -m compileall -q weather_monitor main.py main_dev.py tools/check_130_features.py tools/check_130_delivery.py tools/check_131_close.py tools/check_133_admin_start.py tools/check_dev_copy.py tools/check_followups.py tools/check_140_features.py tools/check_phoneview.py tools/check_station.py tools/check_automation.py tools/check_evidence.py tools/check_events.py tools/check_sky.py
       - name: Close to tray checks
         run: python tools/check_131_close.py
       - name: Administrator start checks
@@ -32,3 +32,12 @@ jobs:
         run: python tools/check_followups.py
       - name: Developer copy checks
         run: python tools/check_dev_copy.py
+      - name: 1.4.0 feature checks
+        run: |
+          python tools/check_140_features.py
+          python tools/check_phoneview.py
+          python tools/check_station.py
+          python tools/check_automation.py
+          python tools/check_evidence.py
+          python tools/check_events.py
+          python tools/check_sky.py

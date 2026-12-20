@@ -64,6 +64,10 @@ CATEGORY_META = {
     "uv": ("UV radiation", "uv"),
     "air": ("Air quality", "fog"),
     "pollen": ("Pollen", "sun"),
+    "change": ("Forecast change", "forecast"),
+    "event": ("Event weather", "clock"),
+    "lightning": ("Lightning", "bolt"),
+    "space": ("Space weather", "sparkle"),
     "other": ("Weather alert", "alert"),
 }
 
@@ -73,6 +77,7 @@ SOUND_FOR_CATEGORY = {
     "flood": "flood",
     "tsunami": "tsunami",
     "hurricane": "hurricane",
+    "lightning": "thunderstorm",
 }
 
 
@@ -582,8 +587,12 @@ POLLEN_FIELDS = ("grass_pollen", "birch_pollen", "alder_pollen", "olive_pollen",
                  "ragweed_pollen", "mugwort_pollen")
 
 
-def derive_health_alerts(air: dict | None) -> list[Alert]:
-    """Air quality and pollen alerts from the free Open-Meteo air feed."""
+def derive_health_alerts(air: dict | None, allergens: list | None = None) -> list[Alert]:
+    """Air quality and pollen alerts from the free Open-Meteo air feed.
+
+    ``allergens`` limits pollen alerts to the selected pollen types. None means
+    all pollen types; an empty list turns pollen alerts off.
+    """
     out: list[Alert] = []
     if not air or air.get("unavailable") or air.get("stale"):
         return out
@@ -632,7 +641,10 @@ def derive_health_alerts(air: dict | None) -> list[Alert]:
                             "Air pollution is raised for this place.",
                             "Check local advice and reduce hard exercise outside if you are sensitive."))
 
-    pollens = {k: cur.get(k) for k in POLLEN_FIELDS if isinstance(cur.get(k), (int, float))}
+    allowed = None if allergens is None else {str(k) for k in allergens}
+    pollens = {k: cur.get(k) for k in POLLEN_FIELDS
+               if isinstance(cur.get(k), (int, float))
+               and (allowed is None or k in allowed)}
     if pollens:
         label, top = max(pollens.items(), key=lambda kv: kv[1])
         if top >= 50:
@@ -646,8 +658,13 @@ def derive_health_alerts(air: dict | None) -> list[Alert]:
 
 
 # ------------------------------------------------------------------ custom rules
-def derive_custom_alerts(weather: dict, place: dict, rules: dict | None) -> list[Alert]:
-    """Alerts from limits set by the user, not from a fixed forecast rule."""
+def derive_custom_alerts(weather: dict, place: dict, rules: dict | None,
+                         station: dict | None = None) -> list[Alert]:
+    """Alerts from limits set by the user, not from a fixed forecast rule.
+
+    Fresh readings from a home weather station are checked first. If the
+    station is off or not fresh, the forecast is used as before.
+    """
     rules = rules or {}
     if not rules.get("enabled"):
         return []
@@ -676,21 +693,70 @@ def derive_custom_alerts(weather: dict, place: dict, rules: dict | None) -> list
         alert.icon = CATEGORY_META.get(category, CATEGORY_META["other"])[1]
         out.append(alert)
 
+    # A fresh home station can hit the limits with measured values. Only use
+    # values whose timestamp is not older than 30 minutes.
+    station_cfg = None
+    if isinstance(station, dict):
+        station_cfg = station
+        fresh = bool(station.get("ok", True))
+        stamp = str(station.get("observed_at") or station.get("fetched_at") or "")
+        if fresh and stamp:
+            try:
+                from datetime import timezone as _tz
+                observed = datetime.fromisoformat(stamp.replace("Z", "+00:00"))
+                if observed.tzinfo is None:
+                    observed = observed.replace(tzinfo=_tz.utc)
+                if time.time() - observed.timestamp() > 1800:
+                    fresh = False
+            except (ValueError, TypeError, OSError):
+                pass
+        if not fresh:
+            station_cfg = None
+    now_stamp = time.strftime("%Y-%m-%dT%H:%M")
+
+    def station_number(key):
+        if not isinstance(station_cfg, dict):
+            return None
+        value = station_cfg.get(key)
+        return float(value) if isinstance(value, (int, float)) else None
+
     wind = float(rules.get("wind") or 0)
     if wind > 0:
-        i, value = first_index(series("gust"), lambda v: v >= wind)
-        if i is None:
-            i, value = first_index(series("wind"), lambda v: v >= wind)
-        if i is not None:
-            severe = value >= wind * 1.5
+        station_wind = None
+        for key in ("gust_kmh", "wind_kmh"):
+            candidate = station_number(key)
+            if candidate is not None and candidate >= wind:
+                station_wind = candidate
+                break
+        if station_wind is not None:
+            severe = station_wind >= wind * 1.5
             add("Your wind limit reached", "wind", "severe" if severe else "moderate",
-                when(i), f"Wind near {value:.0f} km/h around {when(i)[11:16]}",
-                f"This is at or above your limit of {wind:.0f} km/h. Secure loose objects "
-                "outside and take care near trees and buildings.", "wind")
+                now_stamp, f"Station wind {station_wind:.0f} km/h",
+                f"Your home station measures at or above your limit of {wind:.0f} km/h. "
+                "Secure loose objects outside and take care near trees and buildings.", "wind")
+        else:
+            i, value = first_index(series("gust"), lambda v: v >= wind)
+            if i is None:
+                i, value = first_index(series("wind"), lambda v: v >= wind)
+            if i is not None:
+                severe = value >= wind * 1.5
+                add("Your wind limit reached", "wind", "severe" if severe else "moderate",
+                    when(i), f"Wind near {value:.0f} km/h around {when(i)[11:16]}",
+                    f"This is at or above your limit of {wind:.0f} km/h. Secure loose objects "
+                    "outside and take care near trees and buildings.", "wind")
 
     rain = float(rules.get("rain") or 0)
     if rain > 0:
-        i, value = first_index(series("precip"), lambda v: v >= rain)
+        station_rain = station_number("rain_mm")
+        if station_rain is not None and station_rain >= rain:
+            severe = station_rain >= rain * 1.5
+            add("Your rain limit reached", "rain", "severe" if severe else "moderate",
+                now_stamp, f"Station rain {station_rain:.1f} mm",
+                f"Your home station measures at or above your limit of {rain:.1f} mm. "
+                "Check drains and take care on low roads.", "rain")
+            i, value = (None, None)
+        else:
+            i, value = first_index(series("precip"), lambda v: v >= rain)
         if i is not None:
             severe = value >= rain * 1.5
             add("Your rain limit reached", "rain", "severe" if severe else "moderate",
@@ -700,7 +766,16 @@ def derive_custom_alerts(weather: dict, place: dict, rules: dict | None) -> list
 
     heat = float(rules.get("heat") or 0)
     if heat > 0:
-        i, value = first_index(series("temp"), lambda v: v >= heat)
+        station_temp = station_number("temp_c")
+        if station_temp is not None and station_temp >= heat:
+            severe = station_temp >= heat + 4
+            add("Your heat limit reached", "heat", "severe" if severe else "moderate",
+                now_stamp, f"Station temperature {station_temp:.0f} °C",
+                f"Your home station measures at or above your limit of {heat:.0f} °C. "
+                "Drink water, use shade and check on people who are alone.", "heat")
+            i, value = (None, None)
+        else:
+            i, value = first_index(series("temp"), lambda v: v >= heat)
         if i is not None:
             severe = value >= heat + 4
             add("Your heat limit reached", "heat", "severe" if severe else "moderate",
@@ -710,7 +785,16 @@ def derive_custom_alerts(weather: dict, place: dict, rules: dict | None) -> list
 
     cold = float(rules.get("cold") or 0)
     if cold != 0:
-        i, value = first_index(series("temp"), lambda v: v <= cold)
+        station_temp = station_number("temp_c")
+        if station_temp is not None and station_temp <= cold:
+            severe = station_temp <= cold - 5
+            add("Your cold limit reached", "cold", "severe" if severe else "moderate",
+                now_stamp, f"Station temperature {station_temp:.0f} °C",
+                f"Your home station measures at or below your limit of {cold:.0f} °C. "
+                "Protect plants, pipes and anyone who sleeps outside.", "cold")
+            i, value = (None, None)
+        else:
+            i, value = first_index(series("temp"), lambda v: v <= cold)
         if i is not None:
             severe = value <= cold - 5
             add("Your cold limit reached", "cold", "severe" if severe else "moderate",
@@ -730,10 +814,177 @@ def derive_custom_alerts(weather: dict, place: dict, rules: dict | None) -> list
 
 
 # ------------------------------------------------------------------ combine
+def from_plain_alert(raw: dict, place: dict | None = None) -> Alert:
+    """Convert plain dictionaries from the lightning and space modules."""
+    category = str(raw.get("category") or "other")
+    severity = str(raw.get("severity") or "moderate").lower()
+    if severity not in SEVERITY_RANK:
+        severity = "moderate"
+    title = str(raw.get("title") or CATEGORY_META.get(category, CATEGORY_META["other"])[0])
+    onset = str(raw.get("onset") or "")
+    key = str(raw.get("key") or "")
+    digest = hashlib.sha1(f"{category}|{title}|{onset}|{raw.get('headline') or ''}".encode("utf-8")).hexdigest()[:10]
+    stamp = onset[:10] or time.strftime("%Y-%m-%d")
+    alert_id = str(raw.get("id") or f"{category}-{key or 'alert'}-{stamp}-{digest}")
+    extra = {k: v for k, v in raw.items()
+             if k not in ("id", "title", "category", "severity", "source", "headline",
+                          "description", "instruction", "onset", "ends", "link")}
+    return Alert(
+        id=alert_id, title=title, category=category, severity=severity,
+        source=str(raw.get("source") or CATEGORY_META.get(category, CATEGORY_META["other"])[0]),
+        headline=str(raw.get("headline") or ""),
+        description=str(raw.get("description") or ""),
+        instruction=str(raw.get("instruction") or ""),
+        area=str(raw.get("area") or ""), onset=onset, ends=str(raw.get("ends") or ""),
+        link=str(raw.get("link") or "https://open-meteo.com"),
+        derived=bool(raw.get("derived", True)),
+        sound=str(raw.get("sound") or sound_for(category)),
+        icon=str(raw.get("icon") or CATEGORY_META.get(category, CATEGORY_META["other"])[1]),
+        extra=extra,
+    )
+
+
+def forecast_snapshot(weather: dict | None) -> dict:
+    """Save the first seven daily forecast values for later comparison."""
+    daily = (weather or {}).get("daily") or {}
+    dates = daily.get("time") or []
+    out = {}
+    for i, day in enumerate(dates[:7]):
+        def pick(name):
+            values = daily.get(name) or []
+            value = values[i] if i < len(values) else None
+            return value if isinstance(value, (int, float)) else None
+        out[str(day)[:10]] = {
+            "tmax": pick("tmax"), "tmin": pick("tmin"),
+            "rain": pick("precip_sum"), "prob": pick("prob_max"),
+            "gust": pick("gust_max"),
+        }
+    return out
+
+
+def diff_forecast(previous: dict | None, current: dict | None) -> list[dict]:
+    """Find meaningful forecast changes between two snapshots."""
+    if not isinstance(previous, dict) or not isinstance(current, dict):
+        return []
+    changes = []
+    for day in sorted(set(previous) & set(current)):
+        old, new = previous.get(day) or {}, current.get(day) or {}
+        for field, limit, kind in (("tmax", 5.0, "temp_high"), ("tmin", 5.0, "temp_low"),
+                                   ("prob", 30.0, "rain_chance"), ("rain", 10.0, "rain_amount"),
+                                   ("gust", 20.0, "wind_gust")):
+            a, b = old.get(field), new.get(field)
+            if isinstance(a, (int, float)) and isinstance(b, (int, float)) and abs(b - a) >= limit:
+                changes.append({"date": day, "field": field, "kind": kind,
+                                "old": a, "new": b})
+    return changes
+
+
+def merge_forecast_changes(existing: dict | None, new_changes: list[dict],
+                           today: str) -> dict:
+    """Keep current changes until their day ends.
+
+    ``new_changes`` is the full change list for the current forecast compared
+    with the saved first forecast of each day. A day that has changes is
+    replaced, so a reverted forecast removes its old alert.
+    """
+    grouped: dict[str, list[dict]] = {}
+    for change in new_changes or []:
+        if not isinstance(change, dict):
+            continue
+        day = str(change.get("date") or "")
+        if not day or day < today:
+            continue
+        rows = grouped.setdefault(day, [])
+        rows[:] = [r for r in rows if r.get("kind") != change.get("kind")]
+        rows.append(dict(change))
+    return {day: rows for day, rows in grouped.items() if rows}
+
+
+def forecast_change_alerts(place: dict | None, changes_by_day: dict | None) -> list[Alert]:
+    """Make one alert for each stored forecast change."""
+    out = []
+    fields = (("temp_high", "High temperature", "°C", "{old:.0f}°C to {new:.0f}°C"),
+              ("temp_low", "Low temperature", "°C", "{old:.0f}°C to {new:.0f}°C"),
+              ("rain_chance", "Rain chance", "%", "{old:.0f}% to {new:.0f}%"),
+              ("rain_amount", "Rain amount", "mm", "{old:.0f} mm to {new:.0f} mm"),
+              ("wind_gust", "Wind gust", "km/h", "{old:.0f} to {new:.0f} km/h"))
+    for day, rows in sorted((changes_by_day or {}).items()):
+        for change in rows or []:
+            kind = str(change.get("kind") or "")
+            match = next((item for item in fields if item[0] == kind), None)
+            if not match:
+                continue
+            old, new = change.get("old"), change.get("new")
+            if not isinstance(old, (int, float)) or not isinstance(new, (int, float)):
+                continue
+            name = match[1]
+            if kind.startswith("temp"):
+                direction = "rose" if new > old else "fell"
+            elif kind.startswith("rain") or kind == "wind_gust":
+                direction = "rose" if new > old else "fell"
+            else:
+                direction = "changed"
+            try:
+                headline = f"{day}: {name.lower()} {direction} from {match[3].format(old=old, new=new)}"
+            except (ValueError, KeyError):
+                headline = f"{day}: {name} changed"
+            digest = hashlib.sha1(f"{day}|{kind}|{round(float(new), 1)}".encode()).hexdigest()[:10]
+            out.append(Alert(
+                id=f"change-{day}-{kind}-{digest}",
+                title=f"Forecast changed: {day} {name.lower()}",
+                category="change", severity="moderate", source="Forecast watch",
+                headline=headline,
+                description=(f"The forecast for {day} changed since the last check. "
+                             f"{name}: {match[3].format(old=old, new=new)}."),
+                instruction="Check the updated forecast and adjust outdoor plans.",
+                onset=day, ends=day, link="https://open-meteo.com", derived=True,
+                sound="generic", icon="forecast", extra={"kind": kind, "field": match[0],
+                                                           "old": old, "new": new},
+            ))
+    return out
+
+
+def event_alerts(rows: list[dict] | None, places: dict | None = None) -> list[Alert]:
+    """Turn risky event assessments into alerts."""
+    out = []
+    places = places or {}
+    for row in rows or []:
+        if not isinstance(row, dict):
+            continue
+        level = str(row.get("level") or "watch")
+        reasons = row.get("reasons") or []
+        name = str(row.get("name") or "Event")
+        day = str(row.get("date") or "")
+        start = str(row.get("start") or "")
+        end = str(row.get("end") or "")
+        place_key = str(row.get("place_key") or "")
+        place_name = str(row.get("place_name") or (places.get(place_key) or {}).get("name") or "")
+        severity = "severe" if level == "poor" else "moderate"
+        reason_text = ", ".join(str(r) for r in reasons) or "weather risk"
+        event_id = str(row.get("id") or f"{name}-{day}")
+        out.append(Alert(
+            id=f"event-{event_id}-{level}-{day}",
+            title=f"Event weather: {name}", category="event", severity=severity,
+            source="Event watch",
+            headline=f"{name} on {day} {start}–{end}: {level.title()} weather ({reason_text})",
+            description=(f"Your planned event at {place_name or 'your place'} may have "
+                         f"weather problems. Watch items: {reason_text}."),
+            instruction="Check the event forecast again before you go. Have a dry or indoor backup.",
+            area=place_name, onset=f"{day}T{start}" if day and start else day,
+            ends=f"{day}T{end}" if day and end else day,
+            link="https://open-meteo.com", derived=True, sound="generic", icon="clock",
+            extra={"event_id": event_id, "level": level, "reasons": list(reasons),
+                   "place_key": place_key},
+        ))
+    return out
+
+
 def build_alerts(weather: dict | None, place: dict, nws: list | None = None,
                  gdacs: list | None = None, spc: dict | None = None,
                  eccc: list | None = None, air: dict | None = None,
-                 settings=None, regional: list | None = None) -> list[Alert]:
+                 settings=None, regional: list | None = None,
+                 lightning: dict | None = None, space: dict | None = None,
+                 station: dict | None = None, extra_alerts: list | None = None) -> list[Alert]:
     alerts: list[Alert] = []
     for raw in nws or []:
         try:
@@ -774,14 +1025,35 @@ def build_alerts(weather: dict | None, place: dict, nws: list | None = None,
         if settings is not None:
             try:
                 alerts.extend(derive_custom_alerts(
-                    weather, place, settings.get("custom_rules", {}) or {}))
+                    weather, place, settings.get("custom_rules", {}) or {}, station=station))
             except Exception:
                 pass
     if isinstance(air, dict) and not air.get("unavailable") and not air.get("stale"):
         try:
-            alerts.extend(derive_health_alerts(air))
+            allergens = settings.get("allergens") if settings is not None else None
+            alerts.extend(derive_health_alerts(air, allergens=allergens))
         except Exception:
             pass
+    if isinstance(lightning, dict):
+        try:
+            from . import lightning as lightning_mod
+            radius = 25.0
+            if settings is not None:
+                radius = float(settings.get("lightning_radius_km", 25) or 25)
+            for raw in lightning_mod.derive_alerts(lightning, place, radius_km=radius):
+                alerts.append(from_plain_alert(raw, place))
+        except Exception:
+            pass
+    if isinstance(space, dict):
+        try:
+            from . import space as space_mod
+            for raw in space_mod.derive_alerts(space, place):
+                alerts.append(from_plain_alert(raw, place))
+        except Exception:
+            pass
+    for extra in extra_alerts or []:
+        if isinstance(extra, Alert):
+            alerts.append(extra)
 
     # de-duplicate: official wins over derived for the same category. A user
     # rule can replace the general forecast alert with the same category, but

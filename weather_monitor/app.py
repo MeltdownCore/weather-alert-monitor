@@ -10,10 +10,12 @@ import tkinter as tk
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
-from . import (api, commands, config, diagnostics, diary, i18n, official, stations, theme,
-               toasts, tray, updater, voice)
-from .alerts import (build_alerts, explain_notifications, filter_for_notifications,
-                     in_quiet_hours)
+from . import (api, automation, commands, config, diagnostics, diary, events, i18n,
+               lightning, official, phoneview, space, station, stations, theme, toasts, tray,
+               updater, voice)
+from .alerts import (build_alerts, diff_forecast, event_alerts, explain_notifications,
+                     filter_for_notifications, forecast_change_alerts, forecast_snapshot,
+                     in_quiet_hours, merge_forecast_changes)
 from .mini import MiniWindow
 from .sounds import player as sound_player, probe_duration, resolve_sound
 from .store import (JsonCache, Settings, append_history, append_notification_log)
@@ -24,7 +26,8 @@ from .ui.overlay import AlertToast
 from .ui.scene import Spinner
 from .ui.close_dialog import CloseDialog
 from .ui.widgets import Chip, IconButton
-from .utils import clamp, fmt_temp, human_time_ago, mix, short_place, truncate
+from .utils import (clamp, fmt_speed, fmt_temp, human_time_ago, mix, short_place,
+                    speed_unit_label, truncate)
 
 NAV = (
     ("dashboard", "nav.dashboard", "dashboard"),
@@ -32,6 +35,8 @@ NAV = (
     ("forecast", "nav.forecast", "forecast"),
     ("health", "nav.health", "shield"),
     ("alerts", "nav.alerts", "alerts"),
+    ("places", "nav.places", "pin"),
+    ("plans", "nav.plans", "clock"),
     ("settings", "nav.settings", "settings"),
     ("changelog", "nav.changelog", "changelog"),
 )
@@ -226,6 +231,11 @@ class WeatherApp(tk.Tk):
         self._toast_retry_delays = (30.0, 120.0)
         self.radar_index = None
         self.confidence = None
+        self.space = None
+        self.station_data = None
+        self.phone_server = None
+        self._phone_sig = None
+        self._automation_sent: set[str] = set()
         self.climate = None
         self.climate_key = ""
         self.climate_busy = False
@@ -286,6 +296,8 @@ class WeatherApp(tk.Tk):
         self.bind("<Control-Key-5>", lambda e: self.go_to("alerts"))
         self.bind("<Control-Key-6>", lambda e: self.go_to("settings"))
         self.bind("<Control-Key-7>", lambda e: self.go_to("changelog"))
+        self.bind("<Control-Key-8>", lambda e: self.go_to("places"))
+        self.bind("<Control-Key-9>", lambda e: self.go_to("plans"))
         self.bind("<Control-f>", self._focus_search)
         self.bind("<Control-m>", lambda e: self.toggle_mini())
         self.bind("<Escape>", self._escape)
@@ -329,6 +341,7 @@ class WeatherApp(tk.Tk):
             toasts.set_process_aumid()
             toasts.register()
         self._start_tray()
+        self._sync_phone_view()
 
     def _start_tray(self):
         if os.name != "nt":
@@ -451,6 +464,8 @@ class WeatherApp(tk.Tk):
         self.confidence = None
         self.climate = None
         self.climate_key = ""
+        self.space = None
+        self.station_data = None
         self.status = "idle"
         self.last_update = 0
         self.next_refresh_at = time.time() + 0.5
@@ -494,6 +509,8 @@ class WeatherApp(tk.Tk):
         from .ui.dashboard import DashboardPage
         from .ui.forecast_view import ForecastPage
         from .ui.health_view import HealthPage
+        from .ui.places_view import PlacesPage
+        from .ui.plans_view import PlansPage
         from .ui.radar_view import RadarPage
         from .ui.settings_view import SettingsPage
 
@@ -503,6 +520,8 @@ class WeatherApp(tk.Tk):
             "forecast": ForecastPage,
             "health": HealthPage,
             "alerts": AlertsPage,
+            "places": PlacesPage,
+            "plans": PlansPage,
             "settings": SettingsPage,
             "changelog": ChangelogPage,
         }[key]
@@ -610,7 +629,14 @@ class WeatherApp(tk.Tk):
         active_key = self.settings.place_key(self.settings.place)
         results = api.parallel_map(
             lambda place: self._fetch_place(place, active_key), places, workers=4)
-        payload = {"active": None, "others": {}, "error": ""}
+        station_data = None
+        cfg = self.settings.get("station", {}) or {}
+        if cfg.get("enabled") and str(cfg.get("source") or "").strip():
+            try:
+                station_data = station.fetch_station(str(cfg.get("source")).strip(), timeout=6.0)
+            except Exception as exc:
+                station_data = {"ok": False, "error": str(exc)}
+        payload = {"active": None, "others": {}, "error": "", "station": station_data}
         for place, result in zip(places, results):
             key = self.settings.place_key(place)
             if result is None:
@@ -630,7 +656,8 @@ class WeatherApp(tk.Tk):
     def _blank_item() -> dict:
         return {"weather": None, "nws": [], "gdacs": [], "spc": None,
                 "eccc": [], "regional": [], "coverage": None,
-                "air": None, "marine": None, "confidence": None}
+                "air": None, "marine": None, "confidence": None,
+                "lightning": None, "space": None}
 
     def _read_alert_state(self) -> dict:
         try:
@@ -725,6 +752,14 @@ class WeatherApp(tk.Tk):
                 item["confidence"] = api.fetch_confidence(place["lat"], place["lon"])
             except Exception:
                 item["confidence"] = None
+            try:
+                item["space"] = space.fetch_space(place["lat"], place["lon"])
+            except Exception:
+                item["space"] = None
+        try:
+            item["lightning"] = lightning.fetch_lightning(place["lat"], place["lon"])
+        except Exception:
+            item["lightning"] = None
         return self.settings.place_key(place), item, error
 
     def _poll(self):
@@ -808,6 +843,9 @@ class WeatherApp(tk.Tk):
             self.error_text = ""
         self.weather = weather
         self.confidence = active.get("confidence")
+        if not offline or active.get("space") is not None:
+            self.space = active.get("space")
+        self.station_data = payload.get("station")
         if not offline:
             self.last_update = time.time()
         self.status = "offline" if offline else "live"
@@ -833,8 +871,13 @@ class WeatherApp(tk.Tk):
         self.place_data = {}
         self.official_coverage = active.get("coverage") or official.coverage(self.settings.place)
         offsets = dict(self.settings.get("place_utc_offsets", {}) or {})
+        snapshots = dict(self.settings.get("forecast_snapshots", {}) or {})
+        stored_changes = dict(self.settings.get("forecast_changes", {}) or {})
+        places_by_key = {}
+        today_cache = {}
         for place in places:
             key = self.settings.place_key(place)
+            places_by_key[key] = place
             item = items.get(key) or {}
             place_weather = weather if key == active_key else item.get("weather")
             if isinstance(place_weather, dict) and place_weather.get("utc_offset") is not None:
@@ -842,6 +885,7 @@ class WeatherApp(tk.Tk):
                     offsets[key] = {"offset": int(place_weather["utc_offset"]), "saved": int(now)}
                 except (TypeError, ValueError):
                     pass
+            is_active = key == active_key
             self.place_data[key] = {
                 "weather": place_weather,
                 "air": item.get("air"),
@@ -850,12 +894,47 @@ class WeatherApp(tk.Tk):
                 "gdacs": item.get("gdacs") or [],
                 "regional": item.get("regional") or [],
                 "coverage": item.get("coverage") or official.coverage(place),
+                "lightning": item.get("lightning"),
+                "space": item.get("space"),
+                "station": self.station_data if is_active else None,
             }
+            extra_alerts = []
+            if isinstance(place_weather, dict):
+                try:
+                    today = today_cache.get(key) or self._place_today(key)
+                    today_cache[key] = today
+                    current_snap = forecast_snapshot(place_weather)
+                    if current_snap:
+                        previous_snap = snapshots.get(key)
+                        if not isinstance(previous_snap, dict):
+                            previous_snap = {}
+                        # Keep the first forecast seen for each day as the baseline.
+                        baseline = {str(day_key): dict(values)
+                                    for day_key, values in previous_snap.items()
+                                    if str(day_key) >= today and isinstance(values, dict)}
+                        for day_key, values in current_snap.items():
+                            day_text = str(day_key)
+                            if day_text >= today and day_text not in baseline:
+                                baseline[day_text] = dict(values)
+                        fresh_changes = diff_forecast(baseline, current_snap)
+                        merged = merge_forecast_changes(stored_changes.get(key),
+                                                        fresh_changes, today)
+                        if merged:
+                            stored_changes[key] = merged
+                        else:
+                            stored_changes.pop(key, None)
+                        snapshots[key] = baseline
+                        extra_alerts.extend(forecast_change_alerts(place, stored_changes.get(key)))
+                except Exception:
+                    pass
             try:
                 found = build_alerts(
                     place_weather, place, item.get("nws"), item.get("gdacs"),
                     item.get("spc"), item.get("eccc"), item.get("air"),
-                    settings=self.settings, regional=item.get("regional"))
+                    settings=self.settings, regional=item.get("regional"),
+                    lightning=item.get("lightning"), space=item.get("space"),
+                    station=self.station_data if is_active else None,
+                    extra_alerts=extra_alerts)
             except Exception:
                 found = []
             for alert in found:
@@ -866,6 +945,20 @@ class WeatherApp(tk.Tk):
                     alert.extra["delayed"] = True
                     alert.extra["delay_seconds"] = gap_seconds
             alerts.extend(found)
+        self.settings.set("forecast_snapshots", snapshots)
+        self.settings.set("forecast_changes", stored_changes)
+        # Event weather watch: events in the next 48 hours with a watch or poor forecast.
+        try:
+            risky = events.upcoming_risky_events(events.load_events(), self.place_data,
+                                                 settings=self.settings, within_hours=48)
+            for row, alert in zip(risky, event_alerts(risky, places_by_key)):
+                place_key = str(row.get("place_key") or "")
+                place = places_by_key.get(place_key) or {}
+                alert.place = row.get("place_name") or place.get("name") or ""
+                alert.extra["place_key"] = place_key
+                alerts.append(alert)
+        except Exception:
+            pass
         alerts.sort(key=lambda a: (-a.rank, (a.place or ""), a.title.lower()))
         new_sigs = {alert.signature() for alert in alerts}
         if away and gap_seconds <= 7 * 86400:
@@ -910,6 +1003,7 @@ class WeatherApp(tk.Tk):
         self._update_status_ui()
         self._broadcast()
         self._handle_notifications()
+        self._trigger_automation(alerts)
         if self._force_refresh:
             # The PC woke while an old request was still in flight. Check once
             # more with fresh data before clearing the away marker.
@@ -917,6 +1011,137 @@ class WeatherApp(tk.Tk):
             self.next_refresh_at = time.time() + 0.1
         else:
             self._away_since = 0.0
+
+    # ------------------------------------------------------------------ phone view / automation
+    def _phone_snapshot(self) -> dict:
+        """Read-only snapshot for the local phone view."""
+        place = self.settings.place
+        cur = (self.weather or {}).get("current") or {}
+        unit = self.settings.temp_unit()
+        wind_unit = self.settings.wind_unit()
+        updated = time.strftime("%H:%M", time.localtime(self.last_update)) if self.last_update else ""
+        current = {
+            "temp": fmt_temp(cur.get("temp"), unit, with_unit=True),
+            "feels": fmt_temp(cur.get("feels"), unit, with_unit=True),
+            "condition": theme.condition_text(cur.get("code") or 0) if cur else "",
+            "humidity": cur.get("humidity"),
+            "wind": (fmt_speed(cur.get("wind"), wind_unit) + " " + speed_unit_label(wind_unit)
+                     if cur.get("wind") is not None else ""),
+            "gust": (fmt_speed(cur.get("gust"), wind_unit) + " " + speed_unit_label(wind_unit)
+                     if cur.get("gust") is not None else ""),
+            "updated": updated,
+        }
+        rows = [{"title": a.title, "severity": a.severity, "source": a.source,
+                 "headline": a.headline, "place": a.place or "", "category": a.category}
+                for a in self.alerts]
+        places = []
+        active_key = self.settings.place_key(place)
+        for item_place in self.settings.watch_places():
+            key = self.settings.place_key(item_place)
+            data = (self.place_data or {}).get(key) or {}
+            pweather = data.get("weather") or (self.weather if key == active_key else None) or {}
+            pcur = pweather.get("current") or {}
+            count = sum(1 for a in self.alerts if a.extra.get("place_key") == key)
+            places.append({
+                "name": item_place.get("name") or "Place",
+                "temp": fmt_temp(pcur.get("temp"), unit, with_unit=True),
+                "condition": theme.condition_text(pcur.get("code") or 0) if pcur else "",
+                "alerts": count, "active": key == active_key,
+            })
+        space_data = self.space or {}
+        return {"title": config.APP_NAME, "place": place.get("name") or "",
+                "current": current, "alerts": rows, "places": places,
+                "updated": int(self.last_update or 0),
+                "kp": space_data.get("kp"), "aurora_pct": space_data.get("aurora_pct")}
+
+    def _sync_phone_view(self):
+        """Start, stop or restart the read-only phone server from current settings."""
+        cfg = self.settings.get("phone_view", {}) or {}
+        enabled = bool(cfg.get("enabled"))
+        try:
+            port = int(cfg.get("port") or 8765)
+        except (TypeError, ValueError):
+            port = 8765
+        sig = (enabled, port)
+        server = getattr(self, "phone_server", None)
+        running = False
+        try:
+            running = bool(server is not None and server.is_running())
+        except Exception:
+            running = False
+        if getattr(self, "_phone_sig", None) == sig and (not enabled or running):
+            return
+        if server is not None:
+            try:
+                server.stop()
+            except Exception:
+                pass
+        self.phone_server = None
+        self._phone_sig = sig
+        if not enabled:
+            return
+        try:
+            srv = phoneview.PhoneViewServer(self._phone_snapshot, port=port)
+            srv.start()
+            self.phone_server = srv
+        except Exception as exc:
+            diagnostics.log("phone_view_error", error=str(exc))
+
+    def _trigger_automation(self, alerts):
+        """Send new alerts to a local webhook once per alert signature."""
+        cfg = self.settings.get("automation", {}) or {}
+        url = str(cfg.get("url") or "").strip()
+        if not cfg.get("enabled") or not url:
+            return
+        active_key = self.settings.place_key(self.settings.place)
+        rows = [(alert, dict(self.settings.place if alert.extra.get("place_key") == active_key
+                             else next((p for p in self.settings.places
+                                        if self.settings.place_key(p) == alert.extra.get("place_key")), {})))
+                for alert in (alerts or [])]
+        if not rows:
+            return
+        history = set(str(item) for item in (getattr(self, "_automation_sent", set()) or set()))
+        for item in (self.settings.get("automation_sent", []) or []):
+            if isinstance(item, str):
+                history.add(item)
+        prefix = url + "|"
+        active_keys = {prefix + alert.signature() for alert, _place in rows
+                       if alert.signature()}
+        history = {key for key in history if not key.startswith(prefix) or key in active_keys}
+        self._automation_sent = history
+        pending = []
+        for alert, place in rows:
+            signature = alert.signature()
+            dedupe_key = prefix + signature if signature else ""
+            if dedupe_key and dedupe_key in history:
+                continue
+            pending.append((alert, place, dedupe_key))
+        try:
+            self.settings.set("automation_sent", sorted(history))
+        except Exception:
+            pass
+        if not pending:
+            return
+
+        def work():
+            for alert, place, dedupe_key in pending:
+                try:
+                    ok, detail = automation.trigger_for_alert(
+                        self.settings, alert, place or None)
+                    if ok and dedupe_key:
+                        self._automation_sent.add(dedupe_key)
+                        try:
+                            self.settings.set("automation_sent",
+                                              sorted(self._automation_sent))
+                            self.settings.save()
+                        except Exception:
+                            pass
+                    elif not ok and detail not in ("off", "below minimum severity"):
+                        diagnostics.log("automation_skipped", detail=detail)
+                except Exception as exc:
+                    diagnostics.log("automation_error", error=str(exc))
+
+        threading.Thread(target=work, daemon=True).start()
 
     def _start_observed_lookup(self):
         """Ask Meteostat for station values once a day per place, off the UI thread."""
@@ -1785,6 +2010,8 @@ class WeatherApp(tk.Tk):
         self.confidence = None
         self.climate = None
         self.climate_key = ""
+        self.space = None
+        self.station_data = None
         self.status = "idle"
         self.last_update = 0
         self.next_refresh_at = time.time() + 0.5
@@ -1884,6 +2111,13 @@ class WeatherApp(tk.Tk):
                 self.tray.stop()
             except Exception:
                 pass
+        if getattr(self, "phone_server", None) is not None:
+            try:
+                self.phone_server.stop()
+            except Exception:
+                pass
+            self.phone_server = None
+            self._phone_sig = None
         self._cancel_pending_jobs()
         self.sound_player_stop()
         try:

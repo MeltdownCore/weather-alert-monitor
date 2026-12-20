@@ -3,6 +3,31 @@
 All notable changes to Weather Alert Monitor are listed here.
 The format follows Keep a Changelog, and the version numbers follow Semantic Versioning.
 
+## 1.4.0 - 2026-12-20
+
+### Added
+- **Forecast-change alerts.** The app saves the first forecast each day and sends an alert when the high or low temperature, rain chance, rain amount or wind gust changes by a set limit.
+- **Event weather watch.** A new **Plans** page stores events (name, place, date and start/end time) and shows a good, watch or poor rating for the event window. Watch and poor events in the next 48 hours create alerts.
+- **Lightning proximity tracker.** The Health page shows nearby strikes, distance and direction from the last 60 minutes, counts within 10, 25 and 50 km, and a 30-minute safe timer. Strikes from the last 30 minutes create lightning alerts. Data comes from the public GOES-19 GLM feed via WxAlerts.org and covers the Americas and the Atlantic.
+- **All places watch board.** A new **All places** page shows a card for every saved place with current conditions, the top active alert and quick buttons to switch, travel or add places.
+- **Forecast report card.** The Forecast page compares saved first forecasts with verified diary values: high and low temperature error, rain error, gust error and how often rain timing was correct.
+- **Storm evidence log.** Every alert has **Log evidence** to save a note and up to six photos. Saved evidence entries can be exported as a self-contained HTML report with photos and diary values, or deleted.
+- **48-hour hazard timeline.** The Dashboard shows a compact timeline for rain, wind, temperature, UV, air quality and pollen, with the current hour marked.
+- **Local phone view.** Settings can start a read-only weather page on the local network with a private link token, a QR code and a copy-link button.
+- **Home weather station input.** Settings can read a local station feed (Ecowitt, Tempest or generic JSON from a URL or file). The Dashboard shows live values and custom alert rules use fresh station values first.
+- **Local automation trigger.** Settings can send a JSON POST to a local webhook URL when a new alert arrives, with a minimum severity choice and a test button.
+- **My allergens only.** Health page pollen rows have switches. Unselected pollen types are dimmed and do not create pollen alerts.
+- **Color-blind radar colors.** A new setting swaps the radar palette and legend for a blue, yellow, orange and pink scale.
+- **Storm preparation checklist.** Severe and extreme alerts show a per-category checklist. Ticks are saved for the alert.
+- **Space weather and aurora alerts.** The Health page shows the planetary Kp index, G scale, local aurora chance and recent NOAA SWPC alerts. Geomagnetic storms, aurora and recent SWPC advisories create space weather alerts.
+
+### Changed
+- The alert type list now includes forecast change, event weather, lightning and space weather.
+- The weather diary CSV export adds forecast baseline columns for the report card.
+- The Settings page has three new sections: Home weather station, Local automation and Phone view.
+- Keyboard shortcuts: Ctrl+8 opens All places and Ctrl+9 opens Plans.
+- The version is now 1.4.0.
+
 ## 1.3.4 - 2026-12-19
 
 ### Added

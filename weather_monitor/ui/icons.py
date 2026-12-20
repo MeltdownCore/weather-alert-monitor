@@ -307,6 +307,8 @@ _ICONS = {
     "hurricane": _hurricane, "snow": _snow, "ice": _snow, "cold": _snow,
     "fire": _fire, "rain": _rain, "uv": _sun, "heat": _sun,
     "gauge": _gauge, "dust": _fog,
+    "clock": _forecast, "calendar": _forecast, "bolt": _thunder,
+    "sparkle": _sun, "home": _pin, "link": _pin, "phone": _pin,
 }
 
 

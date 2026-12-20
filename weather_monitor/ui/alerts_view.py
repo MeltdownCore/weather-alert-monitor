@@ -5,7 +5,7 @@ import time
 import tkinter as tk
 from tkinter import filedialog
 
-from .. import diary, i18n, theme, toasts
+from .. import diary, evidence, i18n, theme, toasts
 from ..store import load_history, load_notification_log
 from ..utils import fmt_temp, human_time_ago, mix, truncate
 from . import paint
@@ -14,8 +14,169 @@ from .widgets import (Chip, PillButton, RoundCard, ScrollFrame, Segmented,
                       Toggle, label)
 
 
+CHECKLIST_ITEMS = {
+    "tornado": ("Move to a small interior room on the lowest floor.",
+                "Stay away from windows and doors.",
+                "Take shoes, a helmet and your phone.",
+                "Follow local officials until the warning ends."),
+    "thunderstorm": ("Move indoors and stay away from windows.",
+                     "Charge your phone and keep a torch ready.",
+                     "Secure loose items outside.",
+                     "Check on neighbours who live alone."),
+    "flood": ("Move important items above the expected water level.",
+              "Never drive or walk through moving water.",
+              "Keep drains clear and prepare sandbags if you have them.",
+              "Plan a route to higher ground."),
+    "hurricane": ("Bring in or tie down loose outdoor objects.",
+                  "Charge phones and power banks.",
+                  "Store water, food and medicine for three days.",
+                  "Know your nearest shelter and follow local orders."),
+    "lightning": ("Go indoors or into a hard-top car now.",
+                  "Stay away from trees, poles and open high ground.",
+                  "Unplug sensitive electronics if you can do it safely.",
+                  "Wait 30 minutes after the last thunder before going out."),
+    "wind": ("Secure bins, garden furniture and loose objects.",
+             "Park vehicles away from trees and weak walls.",
+             "Charge phones in case of power cuts.",
+             "Delay trips with high-sided vehicles."),
+    "heat": ("Drink water often, even before you feel thirsty.",
+             "Stay in shade or air conditioning at midday.",
+             "Check older people, children and pets.",
+             "Never leave people or pets in a parked car."),
+    "cold": ("Cover hands, head and face when outside.",
+             "Check heating, pipes and pets.",
+             "Keep a blanket and warm drink ready.",
+             "Check on older neighbours."),
+    "snow": ("Charge your phone and check heating fuel.",
+             "Keep a warm coat, boots and water in your car.",
+             "Avoid unnecessary travel during heavy snow.",
+             "Clear paths and check on neighbours."),
+    "ice": ("Treat steps and paths if you have salt or sand.",
+            "Avoid driving on untreated roads.",
+            "Charge phones in case of power cuts.",
+            "Wear shoes with good grip outside."),
+    "fire": ("Close windows and doors to keep smoke out.",
+             "Pack medicine, documents, water and a phone charger.",
+             "Know your evacuation route and follow officials.",
+             "Keep your phone charged and car fuel ready."),
+    "space": ("Charge phones and power banks.",
+              "Have a torch, battery radio and spare medicine.",
+              "Protect sensitive electronics from power cuts.",
+              "Expect possible GPS and radio problems."),
+    "rain": ("Check drains, gutters and low entrances.",
+             "Move valuables away from low floors.",
+             "Avoid underpasses and roads with standing water.",
+             "Keep a raincoat and torch ready."),
+    "default": ("Follow local official advice.",
+                "Charge your phone and keep a torch ready.",
+                "Check on people who live alone.",
+                "Prepare water, medicine and warm clothes."),
+}
+
+
+def checklist_for(category: str) -> tuple[str, ...]:
+    if category in CHECKLIST_ITEMS:
+        return CHECKLIST_ITEMS[category]
+    if category in ("change", "event"):
+        return CHECKLIST_ITEMS["rain"]
+    return CHECKLIST_ITEMS["default"]
+
+
+class EvidenceDialog(tk.Toplevel):
+    """Dialog to save a note and photos for one alert."""
+
+    def __init__(self, app, alert, on_done):
+        super().__init__(app)
+        self.app = app
+        self.alert = alert
+        self.on_done = on_done
+        self.photos = []
+        self.title(i18n.t("evidence.dialog_title"))
+        self.configure(bg=theme.BG)
+        self.transient(app)
+        self.grab_set()
+        self.geometry("560x430")
+        body = tk.Frame(self, bg=theme.BG)
+        body.pack(fill="both", expand=True, padx=20, pady=16)
+        label(body, i18n.t("evidence.dialog_title"), 14, "bold", theme.TEXT,
+              bg=theme.BG).pack(anchor="w")
+        label(body, alert.title, 10, "bold", theme.TEXT_SOFT,
+              bg=theme.BG).pack(anchor="w", pady=(4, 0))
+        if alert.headline:
+            label(body, alert.headline, 8, fg=theme.MUTED, bg=theme.BG,
+                  wraplength=500, justify="left").pack(anchor="w", pady=(2, 8))
+        label(body, i18n.t("evidence.note"), 8, "bold", theme.MUTED,
+              bg=theme.BG).pack(anchor="w")
+        self.note = tk.Text(body, height=6, bg=theme.CARD_HI, fg=theme.TEXT,
+                            insertbackground=theme.ACCENT, relief="flat", font=theme.font(9),
+                            highlightthickness=1, highlightbackground=theme.BORDER,
+                            highlightcolor=theme.ACCENT, wrap="word")
+        self.note.pack(fill="x", pady=(4, 8))
+        row = tk.Frame(body, bg=theme.BG)
+        row.pack(fill="x")
+        PillButton(row, i18n.t("evidence.add_photos"), command=self._pick_photos,
+                   height=30, variant="soft", font=theme.font(8, "bold")).pack(side="left")
+        self.photo_note = label(row, i18n.t("evidence.no_photos"), 8, fg=theme.MUTED,
+                                bg=theme.BG)
+        self.photo_note.pack(side="left", padx=(10, 0))
+        self.status = label(body, "", 8, fg=theme.WARN, bg=theme.BG,
+                            wraplength=500, justify="left")
+        self.status.pack(anchor="w", pady=(8, 0))
+        buttons = tk.Frame(body, bg=theme.BG)
+        buttons.pack(side="bottom", fill="x", pady=(10, 0))
+        PillButton(buttons, i18n.t("evidence.save"), command=self._save, height=32,
+                   variant="primary", font=theme.font(8, "bold")).pack(side="right")
+        PillButton(buttons, i18n.t("common.cancel"), command=self._close, height=32,
+                   variant="ghost", font=theme.font(8, "bold")).pack(side="right", padx=(0, 8))
+
+    def _pick_photos(self):
+        paths = filedialog.askopenfilenames(
+            parent=self, title=i18n.t("evidence.add_photos"),
+            filetypes=[(i18n.t("evidence.images"), "*.jpg *.jpeg *.png *.gif *.webp"),
+                       (i18n.t("common.all_files"), "*.*")])
+        if paths:
+            self.photos = list(paths)[:6]
+            self.photo_note.config(text=i18n.t("evidence.photo_count", count=len(self.photos)),
+                                   fg=theme.OK)
+
+    def _save(self):
+        note = self.note.get("1.0", "end").strip()
+        if not note and not self.photos:
+            self.status.config(text=i18n.t("evidence.need_note"))
+            return
+        place = dict(self.app.settings.place)
+        place_key = str(self.alert.extra.get("place_key") or "")
+        if place_key:
+            for candidate in self.app.settings.places:
+                if self.app.settings.place_key(candidate) == place_key:
+                    place = dict(candidate)
+                    break
+        try:
+            entry = evidence.add_entry(self.alert, place, note,
+                                       self.photos, title=self.alert.title)
+        except Exception as exc:
+            self.status.config(text=str(exc))
+            return
+        if entry.get("photo_errors"):
+            try:
+                toasts.show_toast(i18n.t("evidence.title"),
+                                  "; ".join(entry["photo_errors"])[:200])
+            except Exception:
+                pass
+        self._close()
+        if self.on_done:
+            self.on_done()
+
+    def _close(self):
+        try:
+            self.grab_release()
+            self.destroy()
+        except tk.TclError:
+            pass
+
+
 class AlertCard(tk.Frame):
-    def __init__(self, master, alert, bg=theme.CARD):
+    def __init__(self, master, alert, bg=theme.CARD, on_evidence=None):
         super().__init__(master, bg=bg)
         self.alert = alert
         self.bg = bg
@@ -50,6 +211,10 @@ class AlertCard(tk.Frame):
                                height=28, variant="ghost",
                                font=theme.font(8, "bold"))
         self.more.pack(side="right", padx=(8, 0))
+        if on_evidence is not None:
+            PillButton(self.top, i18n.t("evidence.log"), command=on_evidence,
+                       height=28, variant="ghost",
+                       font=theme.font(8, "bold")).pack(side="right", padx=(8, 0))
 
         self.body = tk.Frame(self, bg=bg)
         self.detail_frames = []
@@ -225,17 +390,21 @@ class AlertsPage(tk.Frame):
         self.count_chip.set(i18n.count_text(len(alerts)),
                             theme.EXTREME if alerts else theme.OK)
         self._render_missed()
+        self._render_checklist(alerts)
         if not alerts:
             self._render_empty()
             self._render_history()
             self._render_notify_log()
             self._render_diary()
+            self._render_evidence()
+            self.scroll.bind_children_wheel()
             return
         width = max(400, self.scroll.winfo_width() - 40)
         for alert in alerts:
             holder = RoundCard(self.scroll.inner, radius=16, pad=10)
             holder.pack(fill="x", pady=(0, 10))
-            card = AlertCard(holder.body, alert, bg=holder.fill)
+            card = AlertCard(holder.body, alert, bg=holder.fill,
+                             on_evidence=lambda a=alert: EvidenceDialog(self.app, a, self.refresh_data))
             card.pack(fill="x")
             card.set_wraplength(width * 0.72)
             self.cards.append(holder)
@@ -243,6 +412,127 @@ class AlertsPage(tk.Frame):
         self._render_history()
         self._render_notify_log()
         self._render_diary()
+        self._render_evidence()
+
+    def _render_checklist(self, alerts):
+        severe = next((alert for alert in alerts if getattr(alert, "rank", 0) >= 2), None)
+        if severe is None:
+            return
+        holder = RoundCard(self.scroll.inner, radius=16, pad=14)
+        holder.pack(fill="x", pady=(0, 10))
+        body = holder.body
+        head = tk.Frame(body, bg=holder.fill)
+        head.pack(fill="x")
+        label(head, i18n.t("checklist.title"), 9, "bold", theme.TEXT,
+              bg=holder.fill).pack(side="left")
+        label(head, theme.SEVERITY_LABEL.get(severe.severity, "").upper(), 8, "bold",
+              theme.SEVERITY_COLOR.get(severe.severity, theme.WARN),
+              bg=holder.fill).pack(side="right")
+        label(body, i18n.t("checklist.for", title=truncate(severe.title, 70)), 8,
+              fg=theme.MUTED, bg=holder.fill).pack(anchor="w", pady=(2, 4))
+        done = dict(self.app.settings.get("checklist_done", {}) or {})
+        signature = severe.signature()
+        vars_box = []
+        for index, item in enumerate(checklist_for(severe.category)):
+            key = f"{signature}|{index}"
+            var = tk.BooleanVar(value=bool(done.get(key)))
+            checkbox = tk.Checkbutton(
+                body, text=item, variable=var, anchor="w", justify="left",
+                bg=holder.fill, fg=theme.TEXT_SOFT, selectcolor=theme.CARD_HI,
+                activebackground=holder.fill, activeforeground=theme.TEXT,
+                highlightthickness=0, bd=0, font=theme.font(9), wraplength=720,
+                command=lambda k=key, v=var: self._save_check(k, v.get()))
+            checkbox.pack(fill="x", anchor="w", pady=1)
+            vars_box.append(var)
+        holder._check_vars = vars_box
+        self.cards.append(holder)
+
+    def _save_check(self, key, value):
+        done = dict(self.app.settings.get("checklist_done", {}) or {})
+        active = {alert.signature() for alert in (getattr(self.app, "alerts", None) or [])}
+        if active:
+            # Keep the stored list small: drop ticks for alerts that are no longer active.
+            done = {k: v for k, v in done.items()
+                    if str(k).rsplit("|", 1)[0] in active}
+        if value:
+            done[key] = True
+        else:
+            done.pop(key, None)
+        self.app.settings.set("checklist_done", done)
+        self.app.settings.save()
+
+    def _render_evidence(self):
+        rows = evidence.load_entries()
+        holder = RoundCard(self.scroll.inner, radius=16, pad=14)
+        holder.pack(fill="x", pady=(2, 10))
+        body = holder.body
+        head = tk.Frame(body, bg=holder.fill)
+        head.pack(fill="x")
+        label(head, i18n.t("evidence.title"), 9, "bold", theme.MUTED,
+              bg=holder.fill).pack(side="left")
+        if rows:
+            PillButton(head, i18n.t("evidence.export_all"), command=self._export_all_evidence,
+                       height=26, variant="ghost",
+                       font=theme.font(7, "bold")).pack(side="right")
+        if not rows:
+            label(body, i18n.t("evidence.empty"), 8, fg=theme.MUTED_DIM,
+                  bg=holder.fill, wraplength=720,
+                  justify="left").pack(anchor="w", pady=(4, 0))
+            self.cards.append(holder)
+            return
+        for row in rows[:30]:
+            line = tk.Frame(body, bg=holder.fill)
+            line.pack(fill="x", pady=2)
+            left = tk.Frame(line, bg=holder.fill)
+            left.pack(side="left", fill="x", expand=True)
+            title = str(row.get("title") or "Storm evidence")
+            label(left, truncate(title, 58), 9, "bold", theme.TEXT_SOFT,
+                  bg=holder.fill).pack(anchor="w")
+            bits = [str(row.get("date") or ""), str(row.get("place_name") or "")]
+            photos = len(row.get("photos") or [])
+            if photos:
+                bits.append(i18n.t("evidence.photo_count", count=photos))
+            if row.get("note"):
+                bits.append(truncate(str(row.get("note")).replace("\n", " "), 60))
+            label(left, " · ".join(b for b in bits if b), 8, fg=theme.MUTED,
+                  bg=holder.fill).pack(anchor="w")
+            PillButton(line, i18n.t("evidence.delete"),
+                       command=lambda eid=str(row.get("id")): self._delete_evidence(eid),
+                       height=26, variant="ghost", font=theme.font(7)).pack(side="right", padx=(6, 0))
+            PillButton(line, i18n.t("evidence.export"),
+                       command=lambda eid=str(row.get("id")): self._export_evidence(eid),
+                       height=26, variant="ghost", font=theme.font(7, "bold")).pack(side="right")
+        self.cards.append(holder)
+
+    def _export_evidence(self, entry_id: str):
+        path = filedialog.asksaveasfilename(
+            parent=self, title=i18n.t("evidence.export"), defaultextension=".html",
+            initialfile=f"storm-evidence-{entry_id}.html",
+            filetypes=[("HTML", "*.html"), (i18n.t("common.all_files"), "*.*")])
+        if not path:
+            return
+        try:
+            evidence.export_report(entry_id, path)
+            toasts.show_toast(i18n.t("evidence.title"), i18n.t("evidence.exported"))
+        except Exception as exc:
+            toasts.show_toast(i18n.t("evidence.title"), str(exc))
+
+    def _export_all_evidence(self):
+        path = filedialog.asksaveasfilename(
+            parent=self, title=i18n.t("evidence.export_all"), defaultextension=".html",
+            initialfile="storm-evidence-all.html",
+            filetypes=[("HTML", "*.html"), (i18n.t("common.all_files"), "*.*")])
+        if not path:
+            return
+        try:
+            evidence.export_all(None, path)
+            toasts.show_toast(i18n.t("evidence.title"), i18n.t("evidence.exported"))
+        except Exception as exc:
+            toasts.show_toast(i18n.t("evidence.title"), str(exc))
+
+    def _delete_evidence(self, entry_id: str):
+        if evidence.remove_entry(entry_id):
+            self.refresh_data()
 
     def _render_missed(self):
         cutoff = time.time() - 7 * 86400

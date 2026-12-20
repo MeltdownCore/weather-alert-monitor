@@ -85,7 +85,7 @@ def finish():
 
 
 def scenario_main():
-    check("version is 1.3.4", config.VERSION == "1.3.4", config.VERSION)
+    check("version is 1.4.0", config.VERSION == "1.4.0", config.VERSION)
     for code in ("en", "es", "de", "fr"):
         i18n.set_language(code)
         missing = [key for key in ("close.title", "close.body", "close.note",

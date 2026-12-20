@@ -7,8 +7,8 @@ from pathlib import Path
 
 APP_NAME = "Weather Alert Monitor"
 APP_SLUG = "WeatherAlertMonitor"
-VERSION = "1.3.4"
-BUILD_DATE = "2026-12-19"
+VERSION = "1.4.0"
+BUILD_DATE = "2026-12-20"
 
 # Public GitHub repository. The updater reads the latest release from here.
 GITHUB_OWNER = "MeltdownCore"
@@ -80,6 +80,7 @@ DEFAULT_REFRESH = 5
 NOTIFY_CATEGORIES = (
     "tornado", "thunderstorm", "flood", "tsunami", "hurricane", "wind",
     "heat", "cold", "snow", "ice", "fog", "rain", "fire", "dust", "uv", "air", "pollen",
+    "change", "event", "lightning", "space",
 )
 NOTIFY_LABELS = {
     "tornado": "Tornado",
@@ -99,6 +100,10 @@ NOTIFY_LABELS = {
     "uv": "UV radiation",
     "air": "Air quality",
     "pollen": "Pollen",
+    "change": "Forecast change",
+    "event": "Event weather",
+    "lightning": "Lightning",
+    "space": "Space weather",
 }
 
 TEXT_SCALES = (1.0, 1.25, 1.5)
@@ -159,7 +164,24 @@ DEFAULT_SETTINGS = {
     "sound_volume": 85,
     "sounds": {k: "" for k in SOUND_KEYS},
     "window": {"w": 1220, "h": 780},
-    "radar": {"zoom": 7},
+    "radar": {"zoom": 7, "colorblind": False},
+    # Pollen types shown on the Health page and used for pollen alerts.
+    "allergens": ["grass_pollen", "birch_pollen", "alder_pollen", "olive_pollen",
+                  "ragweed_pollen", "mugwort_pollen"],
+    "lightning_radius_km": 25,
+    # Home weather station input (URL or local JSON file).
+    "station": {"enabled": False, "source": ""},
+    # Local automation webhook.
+    "automation": {"enabled": False, "url": "", "min_severity": "severe"},
+    # Alert signatures already sent to a webhook, kept across restarts.
+    "automation_sent": [],
+    # Read-only phone view on the local network.
+    "phone_view": {"enabled": False, "port": 8765},
+    # Saved forecast day values and detected changes, by place key.
+    "forecast_snapshots": {},
+    "forecast_changes": {},
+    # Storm preparation checklist ticks, keyed by alert signature.
+    "checklist_done": {},
     "mini": {"on": False, "x": None, "y": None},
     "autostart": False,
     "updates": {"check": True, "last": 0},
@@ -177,4 +199,7 @@ SOURCE_LINES = (
     "Global disasters: GDACS (gdacs.org)",
     "Air, pollen and marine: Open-Meteo (open-meteo.com)",
     "Diary station data: Meteostat (meteostat.net)",
+    "Lightning: GOES-19 GLM via WxAlerts.org (Americas and Atlantic)",
+    "Space weather: NOAA SWPC (spaceweather.noaa.gov)",
+    "Home station: your own weather station JSON feed (Ecowitt, Tempest or generic)",
 )

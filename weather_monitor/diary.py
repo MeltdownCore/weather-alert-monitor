@@ -6,6 +6,7 @@ import json
 import os
 import threading
 import time
+from datetime import date
 from pathlib import Path
 
 from . import config
@@ -90,6 +91,20 @@ def record_day(weather: dict | None, place: dict, alerts: list | None = None) ->
             "station": old.get("station") or "",
             "saved": int(time.time()),
         }
+        # Keep the first forecast of the day as the baseline for the report card.
+        baseline = {
+            "forecast_tmin": entry["tmin"],
+            "forecast_tmax": entry["tmax"],
+            "forecast_rain": entry["rain"],
+            "forecast_wind": max(winds, default=None),
+            "forecast_gust": max(gusts, default=None),
+            "forecast_prob": (daily.get("prob_max") or [None])[0],
+        }
+        for field, value in baseline.items():
+            if field in old and old.get(field) is not None:
+                entry[field] = old[field]
+            else:
+                entry[field] = value
         if old.get("source") == "station":
             # A finished day already has measured station values. Keep them.
             for field in ("tmin", "tmax", "rain", "wind", "gust", "code", "station"):
@@ -127,6 +142,7 @@ def apply_observed(place: dict, rows: list[dict]) -> int:
                 continue
             for field in ("tmin", "tmax", "rain", "wind", "gust"):
                 old[field] = row.get(field) if isinstance(row.get(field), (int, float)) else None
+            # Forecast baseline fields stay untouched for the report card.
             old["code"] = None
             old["source"] = "station"
             old["station"] = str(row.get("station") or "")
@@ -169,19 +185,69 @@ def records(place: dict | None = None) -> dict:
     }
 
 
+def report_card(place: dict | None = None, days: int = 7) -> dict:
+    """Compare saved first forecasts with the final values in the diary.
+
+    Returns mean absolute errors for high, low, rain and gust, plus how often
+    the forecast correctly said whether rain would fall (1 mm or more).
+    """
+    rows = entries(place, limit=max(1, int(days)))
+    high_err, low_err, rain_err, wind_err = [], [], [], []
+    hits = total = 0
+    today = date.today().isoformat()
+    for row in rows:
+        day = str(row.get("date") or "")[:10]
+        # A forecast line for today is not verified yet. Only a measured
+        # station row counts for today; past and future days are skipped.
+        if day > today:
+            continue
+        if day == today and row.get("source") != "station":
+            continue
+        pairs = (
+            ("forecast_tmax", "tmax", high_err),
+            ("forecast_tmin", "tmin", low_err),
+            ("forecast_rain", "rain", rain_err),
+            ("forecast_gust", "gust", wind_err),
+        )
+        for forecast_key, actual_key, bucket in pairs:
+            f, a = row.get(forecast_key), row.get(actual_key)
+            if isinstance(f, (int, float)) and isinstance(a, (int, float)):
+                bucket.append(abs(float(f) - float(a)))
+        fr, ar = row.get("forecast_rain"), row.get("rain")
+        if isinstance(fr, (int, float)) and isinstance(ar, (int, float)):
+            total += 1
+            if (float(fr) >= 1.0) == (float(ar) >= 1.0):
+                hits += 1
+
+    def mean(values):
+        return sum(values) / len(values) if values else None
+
+    return {
+        "days": total,
+        "high_mae": mean(high_err),
+        "low_mae": mean(low_err),
+        "rain_mae": mean(rain_err),
+        "wind_mae": mean(wind_err),
+        "rain_hit_pct": (100.0 * hits / total) if total else None,
+    }
+
+
 def export_csv(path: str | Path, place: dict | None = None) -> int:
     rows = entries(place, limit=4000)
     rows.sort(key=lambda r: str(r.get("date") or ""))
     with Path(path).open("w", encoding="utf-8-sig", newline="") as fh:
         writer = csv.writer(fh)
         writer.writerow(["date", "place", "low_c", "high_c", "rain_mm", "wind_kmh",
-                         "gust_kmh", "weather_code", "alerts", "top_alert", "source", "station"])
+                         "gust_kmh", "weather_code", "alerts", "top_alert", "source", "station",
+                         "forecast_low_c", "forecast_high_c", "forecast_rain_mm",
+                         "forecast_gust_kmh"])
         for row in rows:
             writer.writerow([
                 row.get("date"), row.get("place_name"), row.get("tmin"), row.get("tmax"),
                 row.get("rain"), row.get("wind"), row.get("gust"), row.get("code"),
                 row.get("alerts"), row.get("top"), row.get("source") or "forecast",
-                row.get("station") or "",
+                row.get("station") or "", row.get("forecast_tmin"), row.get("forecast_tmax"),
+                row.get("forecast_rain"), row.get("forecast_gust"),
             ])
     return len(rows)
 
