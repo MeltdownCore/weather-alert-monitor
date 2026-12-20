@@ -12,8 +12,8 @@ The format follows Keep a Changelog, and the version numbers follow Semantic Ver
 ## 1.4.1 - 2026-12-20
 
 ### Changed
-- The release build now uses Python 3.13, the same version used for local testing. This leaves out extra runtime files such as `ucrtbase.dll`.
-- The exe is smaller: translation data is stored in a compact form, a small command-line parser replaces `argparse`, and unused Python modules and Tcl/Tk files are left out. The local build is 9.93 MB instead of 10.20 MB for 1.4.0.
+- The release build moved to Python 3.13. This published build was larger than 1.4.0 because the CI Python package still added `ucrtbase.dll` and larger OpenSSL files. Version 1.4.2 corrects this.
+- Translation data is stored in a compact form, a small command-line parser replaces `argparse`, and unused Python modules and Tcl/Tk files are left out.
 - The version is now 1.4.1.
 
 ## 1.4.0 - 2026-12-20
