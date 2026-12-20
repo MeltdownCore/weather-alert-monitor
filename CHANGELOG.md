@@ -3,6 +3,12 @@
 All notable changes to Weather Alert Monitor are listed here.
 The format follows Keep a Changelog, and the version numbers follow Semantic Versioning.
 
+## 1.4.2 - 2026-12-20
+
+### Changed
+- The release build uses Python 3.12 and leaves out `ucrtbase.dll`, which is included in Windows 10 and 11. The GitHub release exe is about 1.1 MB smaller than 1.4.1 and about 630 KB smaller than 1.4.0.
+- The version is now 1.4.2.
+
 ## 1.4.1 - 2026-12-20
 
 ### Changed

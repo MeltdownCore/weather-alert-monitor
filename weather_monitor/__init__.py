@@ -1,4 +1,4 @@
 """Weather Alert Monitor - free worldwide weather alerts for Windows."""
 
-__version__ = "1.4.1"
+__version__ = "1.4.2"
 __app_name__ = "Weather Alert Monitor"

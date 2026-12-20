@@ -37,7 +37,7 @@ def check(name, ok, detail=""):
 
 
 # ------------------------------------------------------------------ version, settings, i18n
-check("version is 1.4.1", config.VERSION == "1.4.1", config.VERSION)
+check("version is 1.4.2", config.VERSION == "1.4.2", config.VERSION)
 for cat in ("change", "event", "lightning", "space"):
     check(f"alert category {cat} exists",
           cat in config.NOTIFY_CATEGORIES and cat in config.NOTIFY_LABELS

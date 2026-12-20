@@ -89,6 +89,9 @@ def _keep_bundled_data(entry) -> bool:
 
 
 a.datas = [entry for entry in a.datas if _keep_bundled_data(entry)]
+# Windows 10 and 11 include the Universal C Runtime in System32.
+a.binaries = [entry for entry in a.binaries
+              if os.path.basename(entry[0].replace("\\", "/")).lower() != "ucrtbase.dll"]
 pyz = PYZ(a.pure)
 
 exe = EXE(
