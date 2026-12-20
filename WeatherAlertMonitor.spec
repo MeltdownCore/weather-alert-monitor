@@ -10,7 +10,7 @@ EXCLUDES = [
     "xmlrpc", "ftplib", "distutils", "ensurepip", "venv", "turtle",
     "pdb", "profile", "cProfile", "pstats", "trace", "curses",
     "tarfile", "bz2", "lzma", "_bz2", "_lzma",
-    "statistics",
+    "statistics", "argparse", "gettext", "_pydecimal",
     # PIL: keep only the core drawing, PNG and Tk modules the app uses.
     "PIL.AvifImagePlugin", "PIL.BlpImagePlugin", "PIL.BmpImagePlugin",
     "PIL.BufrStubImagePlugin", "PIL.CurImagePlugin", "PIL.DcxImagePlugin",
@@ -54,10 +54,27 @@ a = Analysis(
 )
 
 
+_UI_LANGS = ("en", "es", "de", "fr", "pt", "it", "nl", "pl")
+
+
+def _keep_tcl_message(name: str) -> bool:
+    base = os.path.basename(name)
+    return base.split(".")[0].split("_")[0] in _UI_LANGS
+
+
 def _keep_bundled_data(entry) -> bool:
     """Drop Tcl/Tk files that a desktop app with its own UI never loads."""
     name, source = entry[0].replace("\\", "/"), entry[1]
     if name.startswith("_tcl_data/tzdata"):
+        return False
+    if name.startswith("_tk_data/images/"):
+        return False
+    if name.startswith("_tcl_data/opt0.4/"):
+        return False
+    if name in ("_tcl_data/safe.tcl", "_tk_data/safetk.tcl", "_tk_data/console.tcl"):
+        return False
+    if (name.startswith("_tk_data/msgs/") or name.startswith("_tcl_data/msgs/")) \
+            and not _keep_tcl_message(name):
         return False
     if name.startswith("_tcl_data/encoding/") and name.endswith(".enc"):
         # Keep the small single-byte encodings; drop the large CJK tables.

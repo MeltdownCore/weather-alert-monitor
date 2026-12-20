@@ -1,7 +1,6 @@
 """Weather Alert Monitor - entry point."""
 from __future__ import annotations
 
-import argparse
 import json
 import os
 import sys
@@ -107,19 +106,72 @@ def run_selftest(args) -> int:
     return 0 if not errors else 1
 
 
+class CliArgs:
+    """Small argument holder (keeps argparse and its extra modules out of the exe)."""
+
+    __slots__ = ("selftest", "shot", "settings", "page", "apply_update",
+                 "apply_no_start", "autostart_task", "autostart_user", "uri",
+                 "no_director")
+
+    def __init__(self, **values):
+        for key, value in values.items():
+            setattr(self, key, value)
+
+
+def parse_args(argv=None, dev: bool = False) -> CliArgs:
+    """Parse the small command line used by the app and its helper modes."""
+    tokens = list(sys.argv[1:] if argv is None else argv)
+    values = {"selftest": False, "shot": "", "settings": "", "page": "",
+              "apply_update": "", "apply_no_start": False, "autostart_task": "",
+              "autostart_user": "", "uri": "", "no_director": False}
+    value_flags = {"--shot": "shot", "--settings": "settings", "--page": "page",
+                   "--apply-update": "apply_update",
+                   "--autostart-user": "autostart_user",
+                   "--autostart-task": "autostart_task"}
+    flags = {"--selftest": "selftest", "--apply-no-start": "apply_no_start"}
+    if dev:
+        flags["--no-director"] = "no_director"
+    uri_seen = False
+    index = 0
+    while index < len(tokens):
+        token = tokens[index]
+        option, equals, inline = token.partition("=")
+        if token in flags:
+            values[flags[token]] = True
+        elif option in value_flags and (equals or token in value_flags):
+            if equals:
+                value = inline
+            else:
+                index += 1
+                if index >= len(tokens):
+                    print(f"error: argument {token}: expected one argument", file=sys.stderr)
+                    raise SystemExit(2)
+                value = tokens[index]
+            name = value_flags[option]
+            if name == "autostart_task" and value not in ("on", "off"):
+                print(f"error: argument --autostart-task: invalid choice: {value!r} "
+                      "(choose 'on' or 'off')", file=sys.stderr)
+                raise SystemExit(2)
+            values[name] = value
+        elif token in ("-h", "--help"):
+            print("Weather Alert Monitor\n\n"
+                  "Usage: WeatherAlertMonitor.exe [options] [wam://link]")
+            raise SystemExit(0)
+        elif token.startswith("-"):
+            print(f"error: unrecognized arguments: {token}", file=sys.stderr)
+            raise SystemExit(2)
+        elif not uri_seen:
+            values["uri"] = token
+            uri_seen = True
+        else:
+            print(f"error: unrecognized arguments: {token}", file=sys.stderr)
+            raise SystemExit(2)
+        index += 1
+    return CliArgs(**values)
+
+
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Weather Alert Monitor")
-    parser.add_argument("--selftest", action="store_true", help="build the UI, screenshot it and exit")
-    parser.add_argument("--shot", default="", help="folder for selftest screenshots")
-    parser.add_argument("--settings", default="", help="use a different settings file")
-    parser.add_argument("--page", default="", help="open a specific page on start")
-    parser.add_argument("--apply-update", default="", help=argparse.SUPPRESS)
-    parser.add_argument("--apply-no-start", action="store_true", help=argparse.SUPPRESS)
-    parser.add_argument("--autostart-task", choices=("on", "off"), default="",
-                        help=argparse.SUPPRESS)
-    parser.add_argument("--autostart-user", default="", help=argparse.SUPPRESS)
-    parser.add_argument("uri", nargs="?", default="", help=argparse.SUPPRESS)
-    args = parser.parse_args()
+    args = parse_args()
 
     if args.autostart_task:
         from weather_monitor import autostart

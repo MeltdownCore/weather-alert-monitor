@@ -6,7 +6,6 @@ and labels. The normal entry point ``main.py`` is unchanged.
 """
 from __future__ import annotations
 
-import argparse
 import os
 import sys
 from pathlib import Path
@@ -40,20 +39,7 @@ def _uri_kind(value: str) -> str:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Weather Alert Monitor")
-    parser.add_argument("--selftest", action="store_true", help="build the UI, screenshot it and exit")
-    parser.add_argument("--shot", default="", help="folder for selftest screenshots")
-    parser.add_argument("--settings", default="", help="use a different settings file")
-    parser.add_argument("--page", default="", help="open a specific page on start")
-    parser.add_argument("--no-director", action="store_true",
-                        help="do not open the Director window on start")
-    parser.add_argument("--apply-update", default="", help=argparse.SUPPRESS)
-    parser.add_argument("--apply-no-start", action="store_true", help=argparse.SUPPRESS)
-    parser.add_argument("--autostart-task", choices=("on", "off"), default="",
-                        help=argparse.SUPPRESS)
-    parser.add_argument("--autostart-user", default="", help=argparse.SUPPRESS)
-    parser.add_argument("uri", nargs="?", default="", help=argparse.SUPPRESS)
-    args = parser.parse_args()
+    args = entry.parse_args(dev=True)
 
     if args.autostart_task:
         ok = autostart.apply_task_helper(args.autostart_task == "on", args.autostart_user)
