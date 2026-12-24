@@ -15,6 +15,35 @@ def text_width(text: str, font) -> int:
     return tkfont.Font(font=font).measure(text)
 
 
+def fit_text(text, font, max_w: float) -> str:
+    """Normalise whitespace and trim with an ellipsis so text fits max_w pixels."""
+    text = " ".join(str(text or "").split())
+    if not text or max_w <= 0 or text_width(text, font) <= max_w:
+        return text
+    cut = text
+    while cut and text_width(cut + "…", font) > max_w:
+        cut = cut[:-1]
+    return cut.rstrip() + "…"
+
+
+def rain_start_note(weather) -> tuple[str, bool]:
+    """Rain nowcast line for a weather payload, and whether rain is coming."""
+    from .. import i18n
+    minutely = (weather or {}).get("minutely") or {}
+    precip = minutely.get("precip") or []
+    if not precip:
+        return "", False
+    for index, value in enumerate(precip[:9]):
+        if isinstance(value, (int, float)) and value >= 0.1:
+            if index == 0:
+                return i18n.t("dash.rain_now"), True
+            return i18n.t("dash.rain_in", minutes=index * 15), True
+    current = ((weather or {}).get("current") or {}).get("precip")
+    if isinstance(current, (int, float)) and current >= 0.1:
+        return i18n.t("dash.rain_now"), True
+    return i18n.t("dash.no_rain"), False
+
+
 class RoundCard(tk.Canvas):
     """Rounded card with a Frame body for normal widgets."""
 

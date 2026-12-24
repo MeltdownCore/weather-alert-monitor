@@ -295,8 +295,10 @@ def condition_kind(code: int) -> str:
         return "snow"
     if c in (80, 81, 82):
         return "showers"
-    if c in (95, 96, 99):
+    if c == 95:
         return "storm"
+    if c in (96, 99):
+        return "hail"
     return "cloud"
 
 

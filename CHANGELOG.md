@@ -3,6 +3,15 @@
 All notable changes to Weather Alert Monitor are listed here.
 The format follows Keep a Changelog, and the version numbers follow Semantic Versioning.
 
+## 1.5.3 - 2026-12-24
+
+### Fixed
+- **Lightning in the weather illustration.** Lightning now starts behind the cloud and ends below the cloud base. Before, the bolt showed above the cloud. Thunderstorm with hail weather codes now show a hailstorm scene with rain, ice stones and lightning, and all of it comes from under the cloud and behind it.
+
+### Changed
+- **Mini window.** The mini window is larger and easier to read. It shows an animated weather tile for the current conditions, the high and low, the rain start note, an alert count and the top alert in a colored strip. Click the alert strip to open the Alerts page, double-click the card to open the main window, and right-click for a menu with Open, Refresh now, Alerts and Close. It still remembers its position.
+- The version is now 1.5.3.
+
 ## 1.5.2 - 2026-12-24
 
 ### Fixed

@@ -25,10 +25,11 @@ class SceneState:
         self.kind = kind
         self._size = (w, h)
         rnd = random.Random(11)
-        count = {"rain": 24, "showers": 18, "storm": 22, "snow": 20}.get(kind, 0)
+        count = {"rain": 24, "showers": 18, "storm": 22, "hail": 28, "snow": 20}.get(kind, 0)
         self.particles = [{
             "x": rnd.uniform(0, w), "y": rnd.uniform(0, h),
             "s": rnd.uniform(0.6, 1.2), "p": rnd.uniform(0, 6.28),
+            "h": rnd.random() < 0.5,
         } for _ in range(count)]
 
 
@@ -54,7 +55,7 @@ def _cloud_extent(cx, cy, scale):
 
 
 def _precip_band(w, h, scale):
-    """Box-relative area under the cloud where rain and snow can fall."""
+    """Box-relative area under the cloud where rain, hail and snow can fall."""
     left, right, low = _cloud_extent(w * 0.5, h * 0.54, scale)
     bottom = h - 4.0
     top = min(low - 4 * scale, bottom - 6.0)
@@ -62,32 +63,78 @@ def _precip_band(w, h, scale):
 
 
 def _draw_precipitation(c, x0, y0, w, h, kind, scale, state, t, dt, tags):
-    """Draw rain or snow under the cloud base. Call this before the clouds.
+    """Draw rain, hail or snow under the cloud base. Call this before the clouds.
 
-    The cloud is painted over the top of this band, so drops come out from
-    under the cloud and never show above it or in front of it.
+    The cloud is painted over the top of this band, so drops, stones and flakes
+    come out from under the cloud and never show above it or in front of it.
     """
     left, right, top, bottom = _precip_band(w, h, scale)
     snow = kind == "snow"
+    hail = kind == "hail"
     for p in state.particles:
         if snow:
             p["y"] += (34 * p["s"] + 10) * dt
             p["x"] += math.sin(t * 1.3 + p["p"]) * 14 * dt
+        elif hail:
+            p["y"] += (190 * p["s"] + 70) * dt
+            p["x"] -= 18 * dt
         else:
             p["y"] += (150 * p["s"] + 40) * dt
         if p["y"] > bottom or p["y"] < top or p["x"] < left or p["x"] > right:
             wrapped = p["y"] > bottom
             p["x"] = random.uniform(left, right)
             p["y"] = top if wrapped else random.uniform(top, bottom)
+        x, y = x0 + p["x"], y0 + p["y"]
         if snow:
             r = 1.4 * p["s"] + 0.6
-            c.create_oval(x0 + p["x"] - r, y0 + p["y"] - r,
-                          x0 + p["x"] + r, y0 + p["y"] + r,
+            c.create_oval(x - r, y - r, x + r, y + r,
                           fill="#EAF2FF", outline="", tags=tags)
+        elif hail and p.get("h"):
+            r = 1.5 + 1.3 * p["s"]
+            c.create_oval(x - r, y - r, x + r, y + r,
+                          fill="#F2F9FF", outline="#9CC9EE", tags=tags)
         else:
-            x, y = x0 + p["x"], y0 + p["y"]
             c.create_line(x, y, x - 3, y + 9 * p["s"], fill="#6FB6F2",
                           width=max(1, int(p["s"])), tags=tags)
+
+
+def _draw_lightning(c, x0, y0, w, h, scale, state, dt, cx, cy, tags):
+    """Draw lightning behind the cloud: hidden at the top, tip below it.
+
+    Call this before the clouds so the top of the bolt sits behind the cloud.
+    """
+    step = max(dt, 0.016)
+    if random.random() < 0.75 * step:
+        state.flash = 1.0
+    if state.flash <= 0.02:
+        return
+    state.flash = max(0.0, state.flash - 3.2 * step)
+    if state.flash <= 0.02:
+        return
+    floor = y0 + h - 6 * scale
+    # Keep the top inside the main cloud core: the part that both clouds still
+    # cover when they drift apart. Below that, the bolt emerges under the base.
+    top = min(cy + 4 * scale, floor - 18 * scale)
+    reach = max(6 * scale, min(48 * scale, floor - top))
+    bx = cx - 7 * scale
+    pts = (
+        bx + 4 * scale, top,
+        bx - 9 * scale, top + reach * 0.46,
+        bx + 1 * scale, top + reach * 0.46,
+        bx - 8 * scale, top + reach,
+        bx + 8 * scale, top + reach * 0.34,
+        bx - 1 * scale, top + reach * 0.34,
+        bx + 9 * scale, top,
+    )
+    spine = (bx + 1 * scale, top + reach * 0.08,
+             bx - 8 * scale, top + reach * 0.46,
+             bx, top + reach * 0.46,
+             bx - 8 * scale, top + reach * 0.94)
+    glow = mix("#FFD76A", "#FFFFFF", state.flash * 0.45)
+    c.create_line(spine, fill=glow, width=max(4, int(7 * scale)),
+                  capstyle="round", joinstyle="round", tags=tags)
+    c.create_polygon(pts, fill=mix("#FFF3B0", "#FFFFFF", state.flash),
+                     outline="", tags=tags)
 
 
 def draw_scene(c, x0, y0, w, h, kind, is_day, state: SceneState, dt=0.04,
@@ -136,11 +183,13 @@ def draw_scene(c, x0, y0, w, h, kind, is_day, state: SceneState, dt=0.04,
     cloud = "#D7E1F2" if is_day else "#8FA2C4"
     cloud2 = "#AFC0DA" if is_day else "#71839F"
 
-    # Rain and snow fall behind the clouds, from the cloud base down.
-    if kind in ("rain", "showers", "storm", "snow"):
+    # Weather under the cloud: rain, hail, snow and lightning go behind the clouds.
+    if kind in ("rain", "showers", "storm", "hail", "snow"):
         _draw_precipitation(c, x0, y0, w, h, kind, scale, state, t, dt, tags)
+    if kind in ("storm", "hail"):
+        _draw_lightning(c, x0, y0, w, h, scale, state, dt, cx, cy, tags)
 
-    if kind in ("partly", "cloud", "rain", "showers", "storm", "snow", "fog"):
+    if kind in ("partly", "cloud", "rain", "showers", "storm", "hail", "snow", "fog"):
         if kind == "fog":
             drift = math.sin(t * 0.7) * 9 * scale
             bob = math.sin(t * 1.2) * 2 * scale
@@ -188,17 +237,6 @@ def draw_scene(c, x0, y0, w, h, kind, is_day, state: SceneState, dt=0.04,
                                                            (bob_a, bob_b)):
                     _puff(c, cx + px * scale + drift, cy + py * scale + bob,
                           scale * ps, cloud if layer == "cloud" else cloud2, tags)
-
-    if kind == "storm":
-        if random.random() < 0.75 * max(dt, 0.016):
-            state.flash = 1.0
-        if state.flash > 0.02:
-            state.flash = max(0.0, state.flash - 3.2 * max(dt, 0.016))
-            if state.flash > 0.02:
-                c.create_line(cx + 8 * scale, cy - 12 * scale, cx - 4 * scale, cy + 14 * scale,
-                              cx + 10 * scale, cy + 10 * scale, cx, cy + 38 * scale,
-                              fill=mix("#FFF3B0", "#FFFFFF", state.flash), width=3,
-                              capstyle="round", tags=tags)
 
 
 class WeatherScene(tk.Canvas):
@@ -562,11 +600,17 @@ def draw_weather_icon(canvas, kind: str, cx: float, cy: float, size: float = 32,
             x = cx + (-7 + i * 6) * s
             canvas.create_oval(x - 1.6 * s, cy + 9 * s - 1.6 * s, x + 1.6 * s, cy + 9 * s + 1.6 * s,
                                fill="#EAF2FF", outline="", tags=tags)
-    elif kind == "storm":
-        puffs(-2 * s, -4 * s, 0.95, cloud2)
+    elif kind in ("storm", "hail"):
+        # The bolt goes down first, so the cloud covers its top edge.
         canvas.create_polygon(cx + 1 * s, cy + 3 * s, cx - 4 * s, cy + 11 * s, cx + 0.5 * s, cy + 11 * s,
                               cx - 2 * s, cy + 18 * s, cx + 5 * s, cy + 9 * s, cx + 0.5 * s, cy + 9 * s,
                               fill="#FFC857", outline="", tags=tags)
+        puffs(-2 * s, -4 * s, 0.95, cloud2)
+        if kind == "hail":
+            for dx, dy in ((-10, 11), (9, 10), (-6, 16), (4, 16), (11, 16)):
+                x, y = cx + dx * s, cy + dy * s
+                canvas.create_oval(x - 1.4 * s, y - 1.4 * s, x + 1.4 * s, y + 1.4 * s,
+                                   fill="#F2F9FF", outline="#9CC9EE", tags=tags)
     else:
         puffs(0, 0, 1.0, cloud)
 

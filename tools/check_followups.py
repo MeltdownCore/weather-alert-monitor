@@ -656,6 +656,118 @@ for kind, drop_fill, cloud_fills, label, day in (
           and all(scene_left <= x <= scene_right for x, _y in points),
           (min(y for _x, y in points), scene_base) if points else None)
 
+# ------------------------------------------------------------------ 1.5.3 fixes
+from weather_monitor import theme as theme_mod  # noqa: E402
+from weather_monitor.ui.scene import draw_weather_icon  # noqa: E402
+
+check("thunderstorm codes 95, 96 and 99 map to storm and hail",
+      theme_mod.condition_kind(95) == "storm" and theme_mod.condition_kind(96) == "hail"
+      and theme_mod.condition_kind(99) == "hail" and theme_mod.condition_kind(80) == "showers",
+      [theme_mod.condition_kind(c) for c in (95, 96, 99, 80)])
+
+
+def bolt_points(items):
+    """Bolt polygon index and points (the scene passes one point tuple)."""
+    for index, ((args, _fill), _tags) in enumerate(items):
+        if len(args) == 1 and isinstance(args[0], (tuple, list)):
+            coords = args[0]
+            return index, list(zip(coords[0::2], coords[1::2]))
+    return None, []
+
+
+for kind, bolt_label in (("storm", "storm lightning"), ("hail", "hail lightning")):
+    canvas = FakeSceneCanvas()
+    state = scene_mod.SceneState()
+    state.flash = 1.0
+    scene_mod.draw_scene(canvas, 0, 0, 290, 216, kind, False, state, 0.04, tags="scene")
+    items = canvas.items
+    bolt_index, points = bolt_points(items)
+    cloud_indexes = [i for i, ((_args, fill), _tags) in enumerate(items)
+                     if fill in {"#8FA2C4", "#71839F"}]
+    check(f"{bolt_label} is drawn behind the cloud",
+          bolt_index is not None and bool(cloud_indexes) and bolt_index < min(cloud_indexes))
+    check(f"{bolt_label} starts behind the cloud and ends below it",
+          bool(points) and min(y for _x, y in points) < scene_base
+          and max(y for _x, y in points) > scene_base + 10,
+          (min(y for _x, y in points), max(y for _x, y in points), scene_base) if points else None)
+    check(f"{bolt_label} stays within the cloud width and the picture",
+          bool(points) and all(scene_left <= x <= scene_right for x, _y in points)
+          and 0 <= min(y for _x, y in points) and max(y for _x, y in points) <= 216,
+          (min(x for x, _y in points), max(x for x, _y in points)) if points else None)
+    # The main cloud rectangle always covers this core at every drift and bob
+    # phase, so the bolt cannot show through the gap between the two clouds.
+    scene_cx, scene_cy = 290 * 0.5, 216 * 0.54
+    check(f"{bolt_label} top stays in the cloud core covered at every drift phase",
+          bool(points) and all(scene_cx - 38 * scene_scale <= x <= scene_cx + 6 * scene_scale
+                               for x, _y in points)
+          and scene_cy + 2.6 * scene_scale <= min(y for _x, y in points)
+          <= scene_cy + 13.4 * scene_scale,
+          (min(x for x, _y in points), max(x for x, _y in points)) if points else None)
+
+
+def filled_points(items, fill, oval=False):
+    points = []
+    for (args, item_fill), _tags in items:
+        if item_fill != fill:
+            continue
+        if oval:
+            points.append(((args[0] + args[2]) / 2, (args[1] + args[3]) / 2))
+        else:
+            points.append((args[0], args[1]))
+    return points
+
+
+hail_items = scene_items("hail", True)
+hail_cloud_indexes = [i for i, ((_args, fill), _tags) in enumerate(hail_items)
+                      if fill in {"#D7E1F2", "#AFC0DA"}]
+stone_indexes = [i for i, ((_args, fill), _tags) in enumerate(hail_items) if fill == "#F2F9FF"]
+streak_indexes = [i for i, ((_args, fill), _tags) in enumerate(hail_items) if fill == "#6FB6F2"]
+check("hail draws ice stones and rain behind the cloud",
+      bool(stone_indexes) and bool(streak_indexes) and bool(hail_cloud_indexes)
+      and max(stone_indexes + streak_indexes) < min(hail_cloud_indexes))
+for label, fill, oval in (("hail stones", "#F2F9FF", True), ("hail rain", "#6FB6F2", False)):
+    points = filled_points(hail_items, fill, oval)
+    check(f"{label} start under the cloud base",
+          bool(points) and all(y >= scene_base - 0.01 for _x, y in points),
+          min((y for _x, y in points), default=None))
+    check(f"{label} stay within the cloud width",
+          bool(points) and all(scene_left <= x <= scene_right for x, _y in points))
+    points = filled_points(scene_items("hail", True, frames=40), fill, oval)
+    check(f"{label} stay under the cloud after many frames",
+          bool(points) and all(y >= scene_base - 0.01 for _x, y in points)
+          and all(scene_left <= x <= scene_right for x, _y in points),
+          min((y for _x, y in points), default=None))
+
+for icon_kind in ("storm", "hail"):
+    icon_canvas = FakeSceneCanvas()
+    draw_weather_icon(icon_canvas, icon_kind, 50, 50, 32, is_day=True, tags="icon")
+    icon_items = icon_canvas.items
+    icon_bolt = next((i for i, ((_args, fill), _tags) in enumerate(icon_items)
+                      if fill == "#FFC857"), None)
+    icon_puffs = [i for i, ((_args, fill), _tags) in enumerate(icon_items)
+                  if fill in {"#D7E1F2", "#B4C3DD"}]
+    check(f"{icon_kind} weather icon keeps the bolt behind the cloud",
+          icon_bolt is not None and bool(icon_puffs) and icon_bolt < min(icon_puffs))
+    if icon_kind == "hail":
+        icon_stones = [i for i, ((_args, fill), _tags) in enumerate(icon_items)
+                       if fill == "#F2F9FF"]
+        check("hail weather icon adds ice stones below the cloud",
+              bool(icon_stones) and bool(icon_puffs) and min(icon_stones) > max(icon_puffs))
+
+from weather_monitor.mini import MiniWindow  # noqa: E402
+
+theme_mod.apply("paper")
+for status_label, status_color in (("ok", theme_mod.OK),
+                                   ("moderate", theme_mod.SEVERITY_COLOR["moderate"]),
+                                   ("severe", theme_mod.SEVERITY_COLOR["severe"])):
+    for tint in (0.82, 0.84):
+        tint_bg = theme_mod.mix(status_color, theme_mod.CARD, tint)
+        tint_fg = MiniWindow._readable(status_color, tint_bg)
+        check(f"mini {status_label} text has contrast on the Paper theme ({tint})",
+              theme_mod.contrast(tint_fg, tint_bg) >= 4.5,
+              (tint_fg, tint_bg, round(theme_mod.contrast(tint_fg, tint_bg), 2)))
+theme_mod.apply("graphite")
+
 print()
 if failures:
     print(f"{len(failures)} failure(s): {failures}")

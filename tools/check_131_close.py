@@ -23,6 +23,7 @@ base.mkdir(parents=True, exist_ok=True)
 os.environ["LOCALAPPDATA"] = str(base)
 
 from weather_monitor import commands, config, i18n  # noqa: E402
+from weather_monitor.alerts import Alert  # noqa: E402
 from weather_monitor.app import WeatherApp  # noqa: E402
 from weather_monitor.ui.close_dialog import CloseDialog  # noqa: E402
 
@@ -85,7 +86,7 @@ def finish():
 
 
 def scenario_main():
-    check("version is 1.5.2", config.VERSION == "1.5.2", config.VERSION)
+    check("version is 1.5.3", config.VERSION == "1.5.3", config.VERSION)
     for code in ("en", "es", "de", "fr"):
         i18n.set_language(code)
         missing = [key for key in ("close.title", "close.body", "close.note",
@@ -127,10 +128,99 @@ def scenario_main():
         app.update()
 
         # 4. Send to tray hides the window and keeps the app checking in the background.
+        app.weather = {
+            "current": {"temp": 12.0, "code": 96, "is_day": True, "precip": 0.0},
+            "daily": {"tmax": [15.0], "tmin": [7.0]},
+            "minutely": {"precip": []},
+        }
+        app.alerts = [Alert(id="t1", title="Test alert", category="thunderstorm", severity="minor")]
         app.toggle_mini()
         app.update()
         check("mini window opens for the tray check", app.mini is not None)
+        check("mini window shows the larger card with weather art",
+              app.mini is not None and (app.mini.W, app.mini.H) == (360, 212)
+              and bool(app.mini.canvas.find_withtag("mini_art")),
+              None if app.mini is None else len(app.mini.canvas.find_all()))
+        check("mini alert strip and alert count are click targets",
+              app.mini is not None and app.mini._in_alerts_area(100, 190)
+              and app.mini._in_alerts_area(270, 22) and not app.mini._in_alerts_area(100, 100))
+        if app.mini is not None:
+            opened = []
+            original_go_to = app.go_to
+            app.go_to = lambda key, animate=True: opened.append(key)
+            app.mini._drag = (0, 0)
+            app.mini._down = (100, 190)
+            app.mini._moved = False
+            app.mini._release()
+            app.go_to = original_go_to
+            check("mini alert strip click opens the Alerts page", opened == ["alerts"], opened)
         check("mini choice is saved", bool((app.settings.get("mini", {}) or {}).get("on")))
+
+        # The card grows with the text size and keeps every text line apart.
+        app.status = "paused"
+        from weather_monitor import theme as theme_mod
+        for scale in (1.0, 1.25, 1.5):
+            theme_mod.set_font_scale(scale)
+            if app.mini is not None:
+                app.mini.close()
+                app.update()
+            app.toggle_mini()
+            app.update()
+            mini = app.mini
+            ok_size = mini is not None and (mini.W, mini.H) == (int(round(360 * scale)),
+                                                                int(round(212 * scale)))
+            overlaps = []
+            boxes = []
+            if mini is not None:
+                for item in mini.canvas.find_all():
+                    if mini.canvas.type(item) == "text":
+                        box = mini.canvas.bbox(item)
+                        if box:
+                            boxes.append((mini.canvas.itemcget(item, "text"), box))
+                # Tk text boxes include font leading; trim it to compare the ink area.
+                def ink(box):
+                    pad = (box[3] - box[1]) * 0.22
+                    return (box[0], box[1] + pad, box[2], box[3] - pad)
+                for i, (text_a, box_a) in enumerate(boxes):
+                    for text_b, box_b in boxes[i + 1:]:
+                        a, b = ink(box_a), ink(box_b)
+                        if a[0] < b[2] and b[0] < a[2] and a[1] < b[3] and b[1] < a[3]:
+                            overlaps.append((text_a, text_b))
+            inside = bool(boxes) and all(
+                box[0] >= 0 and box[1] >= 0 and box[2] <= mini.W and box[3] <= mini.H
+                for _text, box in boxes) if mini is not None else False
+            check(f"mini window fits text at {int(scale * 100)}%",
+                  ok_size and inside and not overlaps,
+                  overlaps[:2] if overlaps else (mini.W, mini.H) if mini else None)
+        theme_mod.set_font_scale(1.0)
+        if app.mini is not None:
+            app.mini.close()
+            app.update()
+        app.toggle_mini()
+        app.update()
+
+        # Every language keeps the alert pill inside the card, with and without alerts.
+        saved_alerts = app.alerts
+        pill_ok, pill_detail = True, ""
+        for alert_state in (saved_alerts, []):
+            app.alerts = alert_state
+            for code in ("en", "es", "de", "fr", "pt", "it", "nl", "pl"):
+                i18n.set_language(code)
+                if app.mini is not None:
+                    app.mini.refresh()
+                    app.update_idletasks()
+                    x0, _y0, x1, _y1 = app.mini._pill_box
+                    if not (app.mini.W - 190 <= x0 < x1 <= app.mini.W - 46):
+                        pill_ok, pill_detail = False, (code, x0, x1, app.mini.W)
+                        break
+            if not pill_ok:
+                break
+        app.alerts = saved_alerts
+        i18n.set_language("en")
+        if app.mini is not None:
+            app.mini.refresh()
+        check("mini alert pill fits the card in all languages", pill_ok, pill_detail)
+
         app.request_close()
         dialog = app._close_dialog
         dialog._choose("tray")

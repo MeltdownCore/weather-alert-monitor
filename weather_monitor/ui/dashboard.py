@@ -14,7 +14,7 @@ from . import paint
 from .anim import Anim
 from .icons import draw_icon
 from .scene import Compass, Gauge, SceneState, Thermo, draw_scene, draw_weather_icon
-from .widgets import GradientCard, RoundCard, ScrollFrame, label, text_width
+from .widgets import GradientCard, RoundCard, ScrollFrame, fit_text, label, rain_start_note, text_width
 
 
 def temp_color(temp_c):
@@ -246,13 +246,7 @@ class HeroCard(GradientCard):
     @classmethod
     def _fit_text(cls, text, font, max_w):
         """Truncate a line with an ellipsis so it never reaches the artwork."""
-        text = " ".join(str(text or "").split())
-        if not text or max_w <= 0 or cls._text_w(text, font) <= max_w:
-            return text
-        cut = text
-        while cut and cls._text_w(cut + "…", font) > max_w:
-            cut = cut[:-1]
-        return cut.rstrip() + "…"
+        return fit_text(text, font, max_w)
 
     @staticmethod
     def _text_w(text, font):
@@ -260,19 +254,7 @@ class HeroCard(GradientCard):
 
     @staticmethod
     def _rain_note(weather):
-        minutely = weather.get("minutely") or {}
-        precip = minutely.get("precip") or []
-        if not precip:
-            return ""
-        for index, value in enumerate(precip[:9]):
-            if isinstance(value, (int, float)) and value >= 0.1:
-                if index == 0:
-                    return i18n.t("dash.rain_now")
-                return i18n.t("dash.rain_in", minutes=index * 15)
-        current = (weather.get("current") or {}).get("precip")
-        if isinstance(current, (int, float)) and current >= 0.1:
-            return i18n.t("dash.rain_now")
-        return i18n.t("dash.no_rain")
+        return rain_start_note(weather)[0]
 
     def _yesterday_note(self, cur, unit):
         today = cur.get("temp")
