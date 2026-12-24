@@ -569,6 +569,93 @@ changelog_view = (ROOT / "weather_monitor" / "ui" / "changelog_view.py").read_te
 check("What's new page opens the trailer URL", "config.TRAILER_URL" in changelog_view
       and "webbrowser.open" in changelog_view)
 
+# ------------------------------------------------------------------ 1.5.2 fixes
+for spec_name in ("WeatherAlertMonitor.spec", "WeatherAlertMonitorDev.spec"):
+    spec_text = (ROOT / spec_name).read_text(encoding="utf-8")
+    check(f"{spec_name} turns UPX compression off",
+          "upx=False" in spec_text and "upx=True" not in spec_text)
+for script_name in ("build.ps1", "build_dev.ps1"):
+    script_text = (ROOT / script_name).read_text(encoding="utf-8")
+    check(f"{script_name} does not pass UPX to PyInstaller",
+          "--upx-dir" not in script_text and "upx.exe" not in script_text
+          and "upx=True" not in script_text)
+toast_source = (ROOT / "weather_monitor" / "toasts.py").read_text(encoding="utf-8")
+check("toast PowerShell uses plain command text",
+      "EncodedCommand" not in toast_source and "import base64" not in toast_source
+      and "-ExecutionPolicy" not in toast_source and "-WindowStyle" not in toast_source)
+
+from weather_monitor.ui import scene as scene_mod  # noqa: E402
+
+
+class FakeSceneCanvas:
+    def __init__(self):
+        self.items = []
+
+    def delete(self, tags):
+        self.items = [item for item in self.items if tags not in item[1]]
+
+    def _add(self, args, kwargs):
+        self.items.append(((args, kwargs.get("fill")), kwargs.get("tags")))
+
+    def create_oval(self, *args, **kwargs):
+        self._add(args, kwargs)
+
+    def create_line(self, *args, **kwargs):
+        self._add(args, kwargs)
+
+    def create_rectangle(self, *args, **kwargs):
+        self._add(args, kwargs)
+
+    def create_polygon(self, *args, **kwargs):
+        self._add(args, kwargs)
+
+
+def scene_items(kind, is_day, frames=1):
+    canvas = FakeSceneCanvas()
+    state = scene_mod.SceneState()
+    for _ in range(frames):
+        scene_mod.draw_scene(canvas, 0, 0, 290, 216, kind, is_day, state, 0.04,
+                             tags="scene")
+    return canvas.items
+
+
+scene_scale = min(1.15, 216 / 150.0)
+scene_left = 290 * 0.5 - 54 * scene_scale
+scene_right = 290 * 0.5 + 54 * scene_scale
+scene_base = 216 * 0.54 + 22 * scene_scale
+for kind, drop_fill, cloud_fills, label, day in (
+        ("rain", "#6FB6F2", {"#8FA2C4", "#71839F"}, "rain", False),
+        ("snow", "#EAF2FF", {"#D7E1F2", "#AFC0DA"}, "snow", True)):
+    def drop_points(items, kind=kind, fill=drop_fill):
+        points = []
+        for (args, item_fill), _tags in items:
+            if item_fill != fill:
+                continue
+            if kind == "snow":
+                r = (args[2] - args[0]) / 2
+                points.append(((args[0] + args[2]) / 2, args[1] + r))
+            else:
+                points.append((args[0], args[1]))
+        return points
+
+    items = scene_items(kind, day)
+    drop_indexes = [i for i, ((_args, fill), _tags) in enumerate(items) if fill == drop_fill]
+    cloud_indexes = [i for i, ((_args, fill), _tags) in enumerate(items) if fill in cloud_fills]
+    points = drop_points(items)
+    check(f"{label} is drawn behind the cloud",
+          bool(drop_indexes) and bool(cloud_indexes)
+          and max(drop_indexes) < min(cloud_indexes))
+    check(f"{label} starts under the cloud base",
+          bool(points) and all(y >= scene_base - 0.01 for _x, y in points),
+          (min(y for _x, y in points), scene_base) if points else None)
+    check(f"{label} stays within the cloud width",
+          bool(points) and all(scene_left <= x <= scene_right for x, _y in points))
+    points = drop_points(scene_items(kind, day, frames=40), kind, drop_fill)
+    check(f"{label} stays under the cloud after many frames",
+          bool(points) and all(y >= scene_base - 0.01 for _x, y in points)
+          and all(scene_left <= x <= scene_right for x, _y in points),
+          (min(y for _x, y in points), scene_base) if points else None)
+
 print()
 if failures:
     print(f"{len(failures)} failure(s): {failures}")

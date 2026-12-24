@@ -39,6 +39,57 @@ def _puff(c, cx, cy, s, color, tags):
     c.create_rectangle(cx - 26 * s, cy + 8 * s, cx + 34 * s, cy + 24 * s, fill=color, outline="", tags=tags)
 
 
+# Layout of the two clouds drawn for rain, showers, storms and snow:
+# (x, y, scale, colour layer). The cloud extent below follows these values.
+_CLOUD_PUFFS = ((-20.0, -8.0, 1.0, "cloud"), (22.0, 10.0, 0.7, "cloud2"))
+_PUFF_LEFT, _PUFF_RIGHT, _PUFF_BOTTOM = -34.0, 44.0, 26.0
+
+
+def _cloud_extent(cx, cy, scale):
+    """Left, right and lowest edge of the cloud pair without drift or bob."""
+    left = min(cx + (px + _PUFF_LEFT * ps) * scale for px, py, ps, _layer in _CLOUD_PUFFS)
+    right = max(cx + (px + _PUFF_RIGHT * ps) * scale for px, py, ps, _layer in _CLOUD_PUFFS)
+    bottom = max(cy + (py + _PUFF_BOTTOM * ps) * scale for px, py, ps, _layer in _CLOUD_PUFFS)
+    return left, right, bottom
+
+
+def _precip_band(w, h, scale):
+    """Box-relative area under the cloud where rain and snow can fall."""
+    left, right, low = _cloud_extent(w * 0.5, h * 0.54, scale)
+    bottom = h - 4.0
+    top = min(low - 4 * scale, bottom - 6.0)
+    return max(6.0, left + 8 * scale), min(w - 6.0, right - 8 * scale), top, bottom
+
+
+def _draw_precipitation(c, x0, y0, w, h, kind, scale, state, t, dt, tags):
+    """Draw rain or snow under the cloud base. Call this before the clouds.
+
+    The cloud is painted over the top of this band, so drops come out from
+    under the cloud and never show above it or in front of it.
+    """
+    left, right, top, bottom = _precip_band(w, h, scale)
+    snow = kind == "snow"
+    for p in state.particles:
+        if snow:
+            p["y"] += (34 * p["s"] + 10) * dt
+            p["x"] += math.sin(t * 1.3 + p["p"]) * 14 * dt
+        else:
+            p["y"] += (150 * p["s"] + 40) * dt
+        if p["y"] > bottom or p["y"] < top or p["x"] < left or p["x"] > right:
+            wrapped = p["y"] > bottom
+            p["x"] = random.uniform(left, right)
+            p["y"] = top if wrapped else random.uniform(top, bottom)
+        if snow:
+            r = 1.4 * p["s"] + 0.6
+            c.create_oval(x0 + p["x"] - r, y0 + p["y"] - r,
+                          x0 + p["x"] + r, y0 + p["y"] + r,
+                          fill="#EAF2FF", outline="", tags=tags)
+        else:
+            x, y = x0 + p["x"], y0 + p["y"]
+            c.create_line(x, y, x - 3, y + 9 * p["s"], fill="#6FB6F2",
+                          width=max(1, int(p["s"])), tags=tags)
+
+
 def draw_scene(c, x0, y0, w, h, kind, is_day, state: SceneState, dt=0.04,
                tags="scene", moon_bg="#143254"):
     """Paint an animated weather illustration inside a box."""
@@ -84,6 +135,11 @@ def draw_scene(c, x0, y0, w, h, kind, is_day, state: SceneState, dt=0.04,
 
     cloud = "#D7E1F2" if is_day else "#8FA2C4"
     cloud2 = "#AFC0DA" if is_day else "#71839F"
+
+    # Rain and snow fall behind the clouds, from the cloud base down.
+    if kind in ("rain", "showers", "storm", "snow"):
+        _draw_precipitation(c, x0, y0, w, h, kind, scale, state, t, dt, tags)
+
     if kind in ("partly", "cloud", "rain", "showers", "storm", "snow", "fog"):
         if kind == "fog":
             drift = math.sin(t * 0.7) * 9 * scale
@@ -127,33 +183,11 @@ def draw_scene(c, x0, y0, w, h, kind, is_day, state: SceneState, dt=0.04,
                 _puff(c, cx + 28 * scale + drift_b, cy + 12 * scale + bob_b,
                       scale * 0.72, cloud2, tags)
             else:
-                _puff(c, cx - 20 * scale + drift_a, cy - 8 * scale + bob_a, scale, cloud, tags)
-                _puff(c, cx + 22 * scale + drift_b, cy + 10 * scale + bob_b,
-                      scale * 0.7, cloud2, tags)
-
-    if kind in ("rain", "showers", "storm"):
-        for p in state.particles:
-            p["y"] += (150 * p["s"] + 40) * dt
-            if p["y"] > h + 8:
-                p["y"] = -8
-                p["x"] = random.uniform(w * 0.1, w * 0.9)
-            x, y = x0 + p["x"], y0 + p["y"]
-            c.create_line(x, y, x - 3, y + 9 * p["s"], fill="#6FB6F2",
-                          width=max(1, int(p["s"])), tags=tags)
-    elif kind == "snow":
-        for p in state.particles:
-            p["y"] += (34 * p["s"] + 10) * dt
-            p["x"] += math.sin(t * 1.3 + p["p"]) * 14 * dt
-            if p["y"] > h + 6:
-                p["y"] = -6
-                p["x"] = random.uniform(w * 0.08, w * 0.92)
-            if p["x"] < 4:
-                p["x"] = 4
-            elif p["x"] > w - 4:
-                p["x"] = w - 4
-            r = 1.4 * p["s"] + 0.6
-            c.create_oval(x0 + p["x"] - r, y0 + p["y"] - r, x0 + p["x"] + r,
-                          y0 + p["y"] + r, fill="#EAF2FF", outline="", tags=tags)
+                for (px, py, ps, layer), drift, bob in zip(_CLOUD_PUFFS,
+                                                           (drift_a, drift_b),
+                                                           (bob_a, bob_b)):
+                    _puff(c, cx + px * scale + drift, cy + py * scale + bob,
+                          scale * ps, cloud if layer == "cloud" else cloud2, tags)
 
     if kind == "storm":
         if random.random() < 0.75 * max(dt, 0.016):

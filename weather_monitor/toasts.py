@@ -8,7 +8,6 @@ notification header shows "Weather Alert Monitor" instead of "Windows PowerShell
 """
 from __future__ import annotations
 
-import base64
 import ctypes
 import os
 import subprocess
@@ -62,12 +61,13 @@ def _ps_escape(text: str) -> str:
 def _run_powershell(script: str, timeout: float = 12.0) -> tuple[bool, str]:
     if os.name != "nt":
         return False, "not windows"
-    encoded = base64.b64encode(script.encode("utf-16-le")).decode("ascii")
     flags = _CREATE_NO_WINDOW
     try:
+        # Plain command text in a process without a window. Do not use an
+        # encoded command or an execution-policy bypass: antivirus heuristics
+        # treat hidden encoded PowerShell as malicious.
         proc = subprocess.run(
-            ["powershell.exe", "-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden",
-             "-ExecutionPolicy", "Bypass", "-EncodedCommand", encoded],
+            ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script],
             capture_output=True, timeout=timeout, creationflags=flags,
             text=True, encoding="utf-8", errors="replace",
         )

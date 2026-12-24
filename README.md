@@ -19,6 +19,8 @@ No account. No API key. No payment. No tracking.
 
 ## What is new
 
+**1.5.2:** rain and snow in the weather illustration now fall under the cloud and behind it; the build turns off UPX compression and hidden, encoded PowerShell calls to remove common triggers for a Windows Defender false positive (`Trojan:Win32/Bearfoos.A!ml`); and the README has steps for antivirus warnings.
+
 **1.5.1:** the Dashboard hero card grows to fit every line, so the place, temperature, snow note and yesterday line no longer overlap or get cut off; the weather illustration now keeps animating after each refresh; and Fahrenheit temperature differences no longer add 32°F.
 
 **1.5.0:** a new **Outdoors** page with snow, river, tide, cyclone, wildfire smoke, garden, solar and indoor comfort cards; snow reports plus snow, ice, blizzard, snow squall and blowing snow alerts; repeat reminders for severe and extreme alerts until acknowledged; warning update, cancel and all-clear recap notices; a map pin place picker; MET Norway as a backup weather source; thunderstorm asthma alerts; a hazard timeline legend table on the Dashboard that explains the color levels and limits in each row; and new notification switches in Settings.
@@ -303,7 +305,8 @@ the setup wizard asks for your place, units, sounds and notifications.
 
 Windows 10 or Windows 11 (64-bit) is required. The app is unsigned, so Windows
 SmartScreen may show a warning. Choose **More info → Run anyway** if you trust
-the download. See [Code signing](#code-signing).
+the download. If Windows Defender flags the file, see
+[Antivirus warnings](#antivirus-warnings). See also [Code signing](#code-signing).
 
 ## Run from source
 
@@ -331,12 +334,11 @@ python -m PyInstaller --noconfirm --clean WeatherAlertMonitor.spec
 The result is `dist/WeatherAlertMonitor.exe` (single file, no console window) and
 `dist/SHA256SUMS.txt` with its SHA-256 hash. Attach both files to a release; the
 in-app updater needs both. The build trims unused Tcl/Tk data and Pillow plugins.
-It also downloads UPX 5.3.1 and checks its SHA-256 to compress the bundled
-libraries. Without network access, the build still works but the exe is larger.
-To sign the exe with a certificate, see
-[Code signing](#code-signing).
+It turns UPX compression off on purpose, because packed executables are more
+likely to get antivirus false positives. To sign the exe with a certificate,
+see [Code signing](#code-signing).
 
-Pushing a version tag such as `v1.5.1` starts
+Pushing a version tag such as `v1.5.2` starts
 `.github/workflows/release.yml`. The workflow checks that the tag matches
 `config.VERSION` and `build/version_info.txt`, runs the offline checks, builds
 the exe, `SHA256SUMS.txt` and a screenshots zip, checks the exe version and
@@ -412,6 +414,31 @@ coordinates, and the app does not upload it.
   the last good reading with its age. A stale reading never creates a health alert.
 - The update checksum protects against a changed download. It does not replace a
   code-signing certificate.
+
+## Antivirus warnings
+
+Windows Defender can flag the unsigned exe as `Trojan:Win32/Bearfoos.A!ml`.
+The `!ml` suffix means a machine-learning guess, not a match on known malware.
+Defender also says "This program is dangerous and executes commands from an
+attacker." If the SHA-256 of the file matches `SHA256SUMS.txt` from the
+release, it is the official build and the alert is a false positive. Version
+1.5.2 turns off UPX compression and removes hidden, encoded PowerShell calls
+because these raise that score.
+
+If Defender removes the file:
+
+1. Compare the file SHA-256 with `SHA256SUMS.txt` from the release. If
+   Defender quarantined the file and you need it for the report below, open
+   **Windows Security → Virus & threat protection → Protection history**, open
+   the item, choose **Actions → Restore**, and check the hash before you run
+   it. You can also use a fresh build from source instead.
+2. Submit the exe at [Microsoft Security Intelligence](https://www.microsoft.com/en-us/wdsi/filesubmission)
+   as a software developer, say that you believe it is not malware, and add
+   the detection name and app version in the notes.
+3. After Microsoft reviews the file, install the clean copy. Open
+   **Settings → Windows and app → Start with Windows** and turn it on again if
+   Defender removed the old start task.
+4. Do not turn off real-time protection.
 
 ## Code signing
 

@@ -84,6 +84,7 @@ class HeroCard(GradientCard):
         y0 = 18
         draw_scene(self, x0, y0, box_w, h - 34, kind, is_day, self.state, dt,
                    tags="scene", moon_bg="#14325A")
+        self.tag_raise("txt")
 
     def _draw(self):
         self.delete("txt")

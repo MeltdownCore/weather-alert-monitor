@@ -35,7 +35,7 @@ def speak(text: str, rate: int = 0, name: str = "") -> bool:
         )
         flags = 0x08000000  # CREATE_NO_WINDOW
         subprocess.Popen(
-            ["powershell.exe", "-NoProfile", "-WindowStyle", "Hidden", "-Command", script],
+            ["powershell.exe", "-NoProfile", "-Command", script],
             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
             creationflags=flags,
         )
@@ -57,7 +57,7 @@ def list_voices() -> list[str]:
     try:
         flags = 0x08000000
         out = subprocess.run(
-            ["powershell.exe", "-NoProfile", "-WindowStyle", "Hidden", "-Command", script],
+            ["powershell.exe", "-NoProfile", "-Command", script],
             capture_output=True, text=True, encoding="utf-8", errors="replace",
             timeout=12, creationflags=flags,
         )

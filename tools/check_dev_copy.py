@@ -104,7 +104,7 @@ check("production autostart names are unchanged",
       __import__("weather_monitor.autostart", fromlist=["TASK_NAME"]).TASK_NAME
       != "WeatherAlertMonitorDev")
 check("visible app name and version stay normal",
-      config.APP_NAME == "Weather Alert Monitor" and config.VERSION == "1.5.1")
+      config.APP_NAME == "Weather Alert Monitor" and config.VERSION == "1.5.2")
 check("development spec and entry exist",
       (ROOT / "WeatherAlertMonitorDev.spec").is_file() and (ROOT / "main_dev.py").is_file())
 
@@ -304,7 +304,7 @@ with patch.object(WeatherApp, "_start_tray", lambda self: None), \
     app = WeatherApp(settings_path=ui_settings)
     ui_store.bind_app(app)
     app.update()
-    check("main window keeps its normal title", app.title() == "Weather Alert Monitor 1.5.1", app.title())
+    check("main window keeps its normal title", app.title() == "Weather Alert Monitor 1.5.2", app.title())
     check("first run starts on the normal welcome screen",
           getattr(app, "welcome", None) is not None and app.shell is None)
     host = DirectorHost(app, ui_store)
@@ -331,7 +331,7 @@ with patch.object(WeatherApp, "_start_tray", lambda self: None), \
           and (app.weather or {}).get("current", {}).get("temp") == 21,
           (app.settings.place.get("name"), (app.weather or {}).get("current", {}).get("temp")))
     check("main window title remains normal after setup",
-          app.title() == "Weather Alert Monitor 1.5.1", app.title())
+          app.title() == "Weather Alert Monitor 1.5.2", app.title())
 
     # Weather tab
     win._show_tab("weather")

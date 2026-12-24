@@ -104,8 +104,9 @@ exe = EXE(
     debug=False,
     bootloader_ignore_signals=False,
     strip=False,
-    upx=True,
-    upx_exclude=["_uuid.pyd"],
+    # UPX is off on purpose: packed executables trigger antivirus false
+    # positives such as Defender Trojan:Win32/Bearfoos.A!ml.
+    upx=False,
     runtime_tmpdir=None,
     console=False,
     disable_windowed_traceback=False,

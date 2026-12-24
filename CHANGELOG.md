@@ -3,6 +3,18 @@
 All notable changes to Weather Alert Monitor are listed here.
 The format follows Keep a Changelog, and the version numbers follow Semantic Versioning.
 
+## 1.5.2 - 2026-12-24
+
+### Fixed
+- **Rain and snow in the weather illustration.** Rain and snow now fall from under the cloud and behind it. Before, drops showed above and in front of the cloud. The Dashboard keeps the "Updated" line above the illustration.
+- **Windows Defender false positive.** Defender flagged the unsigned PyInstaller build as `Trojan:Win32/Bearfoos.A!ml`, a machine-learning guess, and removed it with its start task. The build no longer compresses bundled libraries with UPX, and toast notifications and voice alerts no longer start PowerShell with a hidden window, an execution-policy bypass or an encoded command. Both are common triggers for heuristic detections. Toast notifications still pass the script as plain PowerShell command text, so other languages and quotes work.
+
+### Changed
+- The version is now 1.5.2.
+
+### Notes
+- The exe is still unsigned. Code signing remains the permanent fix for SmartScreen and antivirus warnings. If Defender still flags the new release, check the SHA-256 and submit the exe to Microsoft as a false positive. The README has the steps. After you install the clean copy, turn **Settings → Windows and app → Start with Windows** on again if Defender removed the old start task.
+
 ## 1.5.1 - 2026-12-24
 
 ### Fixed

@@ -66,10 +66,12 @@ def build_notes(version: str, changelog: str, exe_size: int, exe_sha256: str) ->
         "and select **Quit** first so the old exe can be replaced. The new version starts "
         "with your places and settings.",
         "",
-        "The exe is unsigned, and its libraries are compressed with UPX when UPX is "
-        "available, so SmartScreen or some antivirus tools may show a warning. Check the "
-        "SHA-256 below if you want to verify the download. SHA-256 verification detects a "
-        "changed download, but it does not prove who built the file.",
+        "The exe is unsigned and does not use UPX compression, so SmartScreen or some "
+        "antivirus tools may show a warning. If an antivirus tool flags the file and its "
+        "SHA-256 matches the value below, the alert is a false positive: submit the exe "
+        "to Microsoft as a false positive and see the README for the steps. SHA-256 "
+        "verification detects a changed download, but it does not prove who built the "
+        "file.",
         "",
         f"SHA-256 of `{EXE_NAME}` ({int(exe_size):,} bytes):",
         "",
