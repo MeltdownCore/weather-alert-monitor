@@ -292,6 +292,58 @@ def from_bom(raw: dict) -> Alert:
     )
 
 
+def from_hko(raw: dict) -> Alert:
+    """Official Hong Kong Observatory warning."""
+    event = (raw.get("event") or "Weather warning").strip()
+    severity = str(raw.get("severity") or "moderate").lower()
+    if severity not in SEVERITY_RANK:
+        severity = "moderate"
+    category = str(raw.get("category") or "").strip() or categorize(event, raw.get("description") or "")
+    return Alert(
+        id=raw.get("id") or f"hko-{category}-{event}",
+        title=event,
+        category=category,
+        severity=severity,
+        source="Hong Kong Observatory",
+        headline=raw.get("headline") or event,
+        description=raw.get("description") or event,
+        instruction=raw.get("instruction") or "",
+        area=raw.get("area") or "Hong Kong",
+        onset=raw.get("onset") or "",
+        ends=raw.get("ends") or "",
+        link=raw.get("link") or "https://data.gov.hk/en-data/dataset/hk-hko-rss-weather-warning-information",
+        derived=False,
+        sound=sound_for(category),
+        icon=CATEGORY_META.get(category, CATEGORY_META["other"])[1],
+    )
+
+
+def from_inmet(raw: dict) -> Alert:
+    """Official INMET (Brazil) warning. Text stays in Portuguese."""
+    event = (raw.get("event") or "Aviso meteorológico").strip()
+    severity = str(raw.get("severity") or "moderate").lower()
+    if severity not in SEVERITY_RANK:
+        severity = "moderate"
+    category = str(raw.get("category") or "").strip() or categorize(event, raw.get("description") or "")
+    return Alert(
+        id=raw.get("id") or f"inmet-{category}-{event}",
+        title=event,
+        category=category,
+        severity=severity,
+        source="INMET (Brazil)",
+        headline=raw.get("headline") or event,
+        description=raw.get("description") or event,
+        instruction=raw.get("instruction") or "",
+        area=raw.get("area") or "Brasil",
+        onset=raw.get("onset") or "",
+        ends=raw.get("ends") or "",
+        link=raw.get("link") or "https://portal.inmet.gov.br/avisos",
+        derived=False,
+        sound=sound_for(category),
+        icon=CATEGORY_META.get(category, CATEGORY_META["other"])[1],
+    )
+
+
 def from_spc(raw: dict) -> Alert:
     """US Storm Prediction Center Day 1 outlook (official)."""
     label = (raw.get("label") or "SLGT").upper()
@@ -1221,6 +1273,10 @@ def build_alerts(weather: dict | None, place: dict, nws: list | None = None,
                 alerts.append(from_meteoalarm(raw))
             elif feed == "bom":
                 alerts.append(from_bom(raw))
+            elif feed == "hko":
+                alerts.append(from_hko(raw))
+            elif feed == "inmet":
+                alerts.append(from_inmet(raw))
         except Exception:
             continue
     for raw in gdacs or []:

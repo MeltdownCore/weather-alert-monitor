@@ -16,7 +16,7 @@ from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlsplit
 
-from . import qr
+from . import i18n, qr
 
 
 class _Server(ThreadingHTTPServer):
@@ -53,7 +53,7 @@ def _escape(value) -> str:
 
 def _render_page(snapshot: dict) -> str:
     title = snapshot.get("title") or "Weather Alert Monitor"
-    place = snapshot.get("place") or "Your place"
+    place = snapshot.get("place") or i18n.t("phone.your_place")
     current = snapshot.get("current") or {}
     alerts = snapshot.get("alerts") or []
     places = snapshot.get("places") or []
@@ -65,13 +65,13 @@ def _render_page(snapshot: dict) -> str:
         condition = current.get("condition") or ""
         updated = current.get("updated") or ""
         if current.get("feels") not in (None, ""):
-            details.append(f"Feels {current.get('feels')}")
+            details.append(i18n.t("phone.feels", value=current.get('feels')))
         if current.get("humidity") not in (None, ""):
-            details.append(f"Humidity {current.get('humidity')}%")
+            details.append(f"{i18n.t('dash.humidity')} {current.get('humidity')}%")
         if current.get("wind") not in (None, ""):
-            details.append(f"Wind {current.get('wind')}")
+            details.append(f"{i18n.t('dash.wind')} {current.get('wind')}")
         if current.get("gust") not in (None, ""):
-            details.append(f"Gusts {current.get('gust')}")
+            details.append(i18n.t("phone.gusts", value=current.get('gust')))
         if current.get("snow") not in (None, ""):
             details.append(str(current.get("snow")))
     else:
@@ -100,23 +100,24 @@ def _render_page(snapshot: dict) -> str:
             )
         )
     if not alert_html:
-        alert_html.append('<p class="clear">No active weather alerts.</p>')
+        alert_html.append('<p class="clear">' + _escape(i18n.t("phone.no_alerts")) + '</p>')
 
     place_rows = []
     for item in places:
         if not isinstance(item, dict):
             continue
-        name = _escape(item.get("name") or "Place")
+        name = _escape(item.get("name") or i18n.t("phone.place"))
         temperature = _escape(item.get("temp") or "--")
         count = item.get("alerts") or 0
         place_rows.append(
             f'<div class="place"><span>{name}</span><span>{temperature}'
-            f'<em>{_escape(count)} alerts</em></span></div>'
+            f'<em>{_escape(i18n.t("phone.alerts_count", count=count))}</em></span></div>'
         )
-    places_html = "".join(place_rows) or '<p class="clear">No saved places.</p>'
+    places_html = "".join(place_rows) or ('<p class="clear">'
+                                          + _escape(i18n.t("phone.no_places")) + '</p>')
 
     return f"""<!DOCTYPE html>
-<html lang="en">
+<html lang="{_escape(i18n.language())}">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -166,11 +167,11 @@ footer {{ color: #5f6a7a; font-size: 12px; margin-top: 24px; }}
   {details_html}
   <div class="updated">{_escape(updated)}</div>
 </section>
-<h2>Active alerts</h2>
+<h2>{_escape(i18n.t("alerts.active"))}</h2>
 {''.join(alert_html)}
-<h2>Saved places</h2>
+<h2>{_escape(i18n.t("phone.saved_places"))}</h2>
 {places_html}
-<footer>Read-only local view · refreshes every 30 seconds</footer>
+<footer>{_escape(i18n.t("phone.footer"))}</footer>
 </main>
 </body>
 </html>"""

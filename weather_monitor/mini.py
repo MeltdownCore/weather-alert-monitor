@@ -4,7 +4,7 @@ from __future__ import annotations
 import tkinter as tk
 import tkinter.font as tkfont
 
-from . import i18n, theme
+from . import alert_text, i18n, theme
 from .ui import paint
 from .ui.anim import Anim
 from .ui.icons import draw_icon, set_window_icon
@@ -178,7 +178,7 @@ class MiniWindow(tk.Toplevel):
                           font=theme.font(11, "bold"), fill=theme.MUTED)
         text_w = (self.ART_X - 20 - 8) * s
         f_cond = theme.font(10, "bold")
-        condition = (theme.condition_text(cur.get("code"))
+        condition = (theme.condition_label(cur.get("code"))
                      if self._has_weather(cur) else i18n.t("mini.waiting"))
         c.create_text(20 * s, 97 * s, text=fit_text(condition, f_cond, text_w), anchor="nw",
                       font=f_cond, fill=theme.TEXT_SOFT)
@@ -222,7 +222,7 @@ class MiniWindow(tk.Toplevel):
         paint.round_rect(c, sx0, sy0, sx1, sy1, 9 * s, fill=strip_fill, outline="")
         draw_icon(c, "bell" if top is not None else "shield", sx0 + 16 * s, cy_strip,
                   12 * s, strip_fg, 1.6 * s)
-        strip_text = ((top.title or i18n.count_text(len(alerts)))
+        strip_text = ((alert_text.localize(top.title) or i18n.count_text(len(alerts)))
                       if top is not None else i18n.t("places.no_alert"))
         f_strip = theme.font(9, "bold")
         c.create_text(sx0 + 28 * s, cy_strip,

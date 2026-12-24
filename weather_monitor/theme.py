@@ -274,6 +274,36 @@ def condition_text(code: int) -> str:
     return table.get(int(code), "Unknown")
 
 
+_CONDITION_KEYS = {
+    0: "cond.clear", 1: "cond.mainly_clear", 2: "cond.partly", 3: "cond.overcast",
+    45: "cond.fog", 48: "cond.freezing_fog", 51: "cond.light_drizzle",
+    53: "cond.drizzle", 55: "cond.heavy_drizzle", 56: "cond.freezing_drizzle",
+    57: "cond.freezing_drizzle", 61: "cond.light_rain", 63: "cond.rain",
+    65: "cond.heavy_rain", 66: "cond.freezing_rain", 67: "cond.freezing_rain",
+    71: "cond.light_snow", 73: "cond.snow", 75: "cond.heavy_snow",
+    77: "cond.snow_grains", 80: "cond.light_showers", 81: "cond.showers",
+    82: "cond.heavy_showers", 85: "cond.snow_showers", 86: "cond.heavy_snow_showers",
+    95: "cond.thunderstorm", 96: "cond.thunderstorm_hail",
+    99: "cond.severe_thunderstorm_hail",
+}
+
+
+def condition_label(code) -> str:
+    """Condition text for display, in the current UI language."""
+    from . import i18n
+    try:
+        key = _CONDITION_KEYS.get(int(code))
+    except (TypeError, ValueError):
+        key = None
+    return i18n.t(key or "cond.unknown")
+
+
+def palette_label(key: str) -> str:
+    """Theme name for display, in the current UI language."""
+    from . import i18n
+    return i18n.t(f"theme.{key}") if key in PALETTES else str(key)
+
+
 def condition_kind(code: int) -> str:
     """Simple bucket used by the animated artwork."""
     if code is None:

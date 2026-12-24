@@ -44,7 +44,27 @@ a = Analysis(
         ("CHANGELOG.md", "."),
         ("assets/icon.ico", "assets"),
     ],
-    hiddenimports=["PIL._tkinter_finder"],
+    hiddenimports=[
+        "PIL._tkinter_finder",
+        # Native Windows toasts (imported inside a function, so PyInstaller
+        # cannot see them). The winrt hook collects the projection tables.
+        "winrt._winrt",
+        "winrt.runtime",
+        "winrt.windows.foundation",
+        "winrt.windows.foundation.collections",
+        "winrt.windows.storage.streams",
+        "winrt.windows.data.xml.dom",
+        "winrt.windows.ui.notifications",
+        # Alert text catalogs are loaded by name with importlib at display
+        # time, so PyInstaller cannot see them either.
+        "weather_monitor.alert_lang_es",
+        "weather_monitor.alert_lang_de",
+        "weather_monitor.alert_lang_fr",
+        "weather_monitor.alert_lang_pt",
+        "weather_monitor.alert_lang_it",
+        "weather_monitor.alert_lang_nl",
+        "weather_monitor.alert_lang_pl",
+    ],
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],

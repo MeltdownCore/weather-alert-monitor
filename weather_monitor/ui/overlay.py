@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import tkinter as tk
 
-from .. import theme
+from .. import alert_text, i18n, theme
 from ..utils import mix, truncate
 from . import paint
 from .anim import Anim
@@ -69,17 +69,18 @@ class AlertToast(tk.Canvas):
         self.delete("all")
         w, h = self.WIDTH, self.HEIGHT
         alert = self.alert
+        view = alert_text.localized(alert)
         color = theme.SEVERITY_COLOR.get(getattr(alert, "severity", "moderate"), theme.ACCENT)
         paint.round_rect(self, 0, 0, w, h, 16, fill=theme.BORDER, outline="")
         paint.round_rect(self, 1, 1, w - 1, h - 1, 15, fill=theme.CARD, outline="")
         paint.round_rect(self, 0, 0, 5, h, 0, fill=color, outline="")
         draw_icon(self, getattr(alert, "icon", "alert"), 32, 34, 20, color, 1.8)
-        title = truncate(getattr(alert, "title", "Weather alert"), 38)
+        title = truncate(getattr(view, "title", "Weather alert"), 38)
         self.create_text(56, 24, text=title, anchor="w", font=theme.font(10, "bold"), fill=theme.TEXT)
-        body = truncate(getattr(alert, "headline", "") or "", 58)
+        body = truncate(getattr(view, "headline", "") or "", 58)
         self.create_text(56, 46, text=body, anchor="w", font=theme.font(9), fill=theme.TEXT_SOFT)
-        source = getattr(alert, "source", "")
-        self.create_text(56, 70, text=f"{source} · click to open", anchor="w",
+        source = getattr(view, "source", "")
+        self.create_text(56, 70, text=f"{source} · {i18n.t('toast.open_alerts')}", anchor="w",
                          font=theme.font(8), fill=theme.MUTED)
         draw_icon(self, "close", w - 22, 20, 12, theme.MUTED, 1.6)
 

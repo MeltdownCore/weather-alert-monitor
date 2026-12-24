@@ -92,10 +92,10 @@ class RadarPage(tk.Frame):
         label(head, i18n.t("radar.title"), 16, "bold", theme.TEXT).pack(side="left")
         self.place_chip = Chip(head, "—", theme.ACCENT, bg=theme.BG)
         self.place_chip.pack(side="left", padx=10)
-        self.how = tk.Label(head, text="Rain radar · last 2 hours · NASA map",
+        self.how = tk.Label(head, text=i18n.t("radar.how"),
                             font=theme.font(8), fg=theme.MUTED, bg=theme.BG)
         self.how.pack(side="left", padx=(4, 0))
-        self.now_btn = PillButton(head, "My location", command=self.recenter, variant="ghost",
+        self.now_btn = PillButton(head, i18n.t("radar.my_location"), command=self.recenter, variant="ghost",
                                   icon="location", height=32, font=theme.font(8, "bold"))
         self.now_btn.pack(side="right")
 
@@ -129,7 +129,7 @@ class RadarPage(tk.Frame):
         self.timeline = Timeline(foot, height=26, bg=theme.BG)
         self.timeline.pack(fill="x")
         self.timeline.on_seek = self.seek
-        self.caption = label(foot, "Waiting for radar frames…", 8, fg=theme.MUTED)
+        self.caption = label(foot, i18n.t("radar.waiting"), 8, fg=theme.MUTED)
         self.caption.pack(anchor="w", pady=(2, 0))
         self.map.after(400, self.load_index)
 
@@ -167,7 +167,7 @@ class RadarPage(tk.Frame):
         self.spinner.stop()
         frames = (data or {}).get("frames") or []
         if not frames:
-            self.caption.config(text="Radar index is not reachable. The map still works; radar layers need a connection.")
+            self.caption.config(text=i18n.t("radar.unreachable"))
             return
         self.frames = frames
         self.host = data.get("host")
@@ -285,7 +285,7 @@ class RadarPage(tk.Frame):
                              tags="hud")
             c.create_text(w - 153, 34, text=stamp, anchor="w", font=theme.font(10, "bold"),
                           fill=theme.TEXT, tags="hud")
-            tag = "forecast" if forecast else "observed"
+            tag = i18n.t("radar.hud_forecast") if forecast else i18n.t("radar.hud_observed")
             c.create_text(w - 104, 34, text=tag, anchor="w", font=theme.font(7), fill=theme.MUTED,
                           tags="hud")
 
@@ -293,15 +293,15 @@ class RadarPage(tk.Frame):
         lx, ly = 18, h - 54
         paint.round_rect(c, lx - 6, ly - 12, lx + 220, ly + 34, 10, fill="#0B1424",
                          outline="#1E2C44", tags="hud")
-        c.create_text(lx, ly - 2, text="RAIN INTENSITY", anchor="w", font=theme.font(7, "bold"),
+        c.create_text(lx, ly - 2, text=i18n.t("radar.rain_intensity"), anchor="w", font=theme.font(7, "bold"),
                       fill=theme.MUTED, tags="hud")
         sw = 24
         for i, (color, _) in enumerate(radar.legend_colors(self.colorblind)):
             c.create_rectangle(lx + i * sw, ly + 8, lx + i * sw + sw - 1, ly + 18, fill=color,
                                outline="", tags="hud")
-        c.create_text(lx, ly + 26, text="light", anchor="w", font=theme.font(6),
+        c.create_text(lx, ly + 26, text=i18n.t("radar.light"), anchor="w", font=theme.font(6),
                       fill=theme.MUTED_DIM, tags="hud")
-        c.create_text(lx + 8 * sw - 2, ly + 26, text="heavy", anchor="e", font=theme.font(6),
+        c.create_text(lx + 8 * sw - 2, ly + 26, text=i18n.t("radar.heavy"), anchor="e", font=theme.font(6),
                       fill=theme.MUTED_DIM, tags="hud")
 
         # scale bar bottom-right
@@ -324,7 +324,7 @@ class RadarPage(tk.Frame):
                       font=theme.font(7), fill=theme.MUTED_DIM, tags="hud")
 
         if not self.frames and not self.loading_index:
-            c.create_text(w / 2, h / 2 + 40, text="Radar data is not available yet.",
+            c.create_text(w / 2, h / 2 + 40, text=i18n.t("radar.no_data"),
                           font=theme.font(10), fill=theme.TEXT_SOFT, tags="hud")
         self._draw_warnings(w, h)
 
@@ -430,7 +430,7 @@ class RadarPage(tk.Frame):
         else:
             self.spinner.start()
             if not self.shown and self.image_item is None:
-                self.caption.config(text="Loading radar frames…")
+                self.caption.config(text=i18n.t("radar.loading"))
             self._ensure(nxt)
 
     def seek(self, idx):
@@ -508,9 +508,10 @@ class RadarPage(tk.Frame):
             return
         observed = sum(1 for f in self.frames if not f.get("forecast"))
         total = len(self.frames)
+        updated = human_time_ago(time.time() - self.index_time) if self.index_time else "—"
         self.caption.config(
-            text=f"{total} frames · {observed} observed + {total - observed} forecast · "
-                 f"zoom {self.zoom} · update {human_time_ago(time.time() - self.index_time) if self.index_time else '—'}"
+            text=i18n.t("radar.caption", total=total, observed=observed,
+                        forecast=total - observed, zoom=self.zoom, updated=updated)
         )
 
     # ------------------------------------------------------------------ events

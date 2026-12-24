@@ -54,7 +54,7 @@ class MapPickerDialog(tk.Toplevel):
         top = tk.Frame(self, bg=theme.BG)
         top.pack(fill="x", padx=16, pady=(12, 6))
         label(top, i18n.t("settings.map_pick"), 12, "bold", theme.TEXT, bg=theme.BG).pack(side="left")
-        label(top, "Click to drop a pin · drag to move · wheel to zoom", 8,
+        label(top, i18n.t("map.hint"), 8,
               fg=theme.MUTED, bg=theme.BG).pack(side="left", padx=(12, 0))
         PillButton(top, "+", command=lambda: self._zoom(1), width=34, height=30,
                    variant="soft", font=theme.font(10, "bold")).pack(side="right", padx=(6, 0))
@@ -90,7 +90,7 @@ class MapPickerDialog(tk.Toplevel):
 
     def _update_coords(self):
         if self.pin_lat is None or self.pin_lon is None:
-            self.coords_label.config(text="No point selected")
+            self.coords_label.config(text=i18n.t("map.no_point"))
         else:
             self.coords_label.config(text=f"{self.pin_lat:.4f}, {self.pin_lon:.4f}")
 

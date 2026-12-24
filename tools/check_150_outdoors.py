@@ -632,4 +632,4 @@ print()
 if FAIL:
     print(f"{len(FAIL)} failure(s): {FAIL}")
     sys.exit(1)
-print("All 1.5.4 outdoor, snow, tracking and acknowledgement checks passed.")
+print("All 1.5.5 outdoor, snow, tracking and acknowledgement checks passed.")

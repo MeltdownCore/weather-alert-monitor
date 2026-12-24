@@ -168,10 +168,11 @@ def import_sound(src: str, key: str) -> Path:
     """Copy and validate a user-chosen audio file, then store it in the app folder."""
     src_path = Path(src)
     ext = src_path.suffix.lower()
+    from . import i18n
     if ext not in (".mp3", ".wav"):
-        raise ValueError("Use an .mp3 or .wav file. Windows cannot play the other formats here.")
+        raise ValueError(i18n.t("sound.err_format"))
     if probe_duration(src_path) <= 0:
-        raise ValueError("Windows cannot decode this file. Try a standard .mp3 file.")
+        raise ValueError(i18n.t("sound.err_decode"))
     target = config.SOUND_DIR / f"user_{key}{ext}"
     target.write_bytes(src_path.read_bytes())
     return target
@@ -491,7 +492,7 @@ def tone_options() -> list[dict]:
     out = []
     for style in EMERGENCY_STYLES:
         code = TONE_SAMPLES.get(style, "XX")
-        out.append({"style": style, "code": code, "label": EMERGENCY_STYLES[style][1]})
+        out.append({"style": style, "code": code, "label": style_label(style)})
     return out
 
 
@@ -510,9 +511,15 @@ def style_for(country: str | None) -> str:
     return "default"
 
 
+def style_label(style: str) -> str:
+    """Translated display label for one built-in tone style."""
+    from . import i18n
+    return i18n.t(f"tone.style_{style}") if style in EMERGENCY_STYLES else str(style)
+
+
 def tone_style(country: str | None) -> str:
     """Human label for the tone that this country uses."""
-    return EMERGENCY_STYLES[style_for(country)][1]
+    return style_label(style_for(country))
 
 
 def _emergency_pattern(country: str | None):

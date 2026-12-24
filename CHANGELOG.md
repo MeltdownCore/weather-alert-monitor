@@ -3,6 +3,21 @@
 All notable changes to Weather Alert Monitor are listed here.
 The format follows Keep a Changelog, and the version numbers follow Semantic Versioning.
 
+## 1.5.5 - 2026-12-24
+
+### Added
+- **Translations for the setup wizard and main pages.** The first-run setup wizard, Settings, Dashboard, Radar, map picker, Changelog and the remaining Outdoors labels now follow the selected language in all 8 languages. Theme names, tone names, automation URL checks, sound file errors, weather condition names, toast buttons, notices, daily briefings and the phone page are translated too. Official warning text stays in the provider's language.
+- **Crash log and self-restart.** A fatal error now writes the full traceback to `logs\crash.log`. The app starts again after a fatal error, up to 3 times in 10 minutes.
+- **Official warnings for Hong Kong and Brazil.** New free feeds: Hong Kong Observatory and INMET (Brazil). Outdoors river, tide and cyclone cards show a coverage note outside their area instead of a misleading empty state.
+- **Native Windows toast notifications.** Toasts use the Windows Runtime notification API when the `winrt` packages are installed, and PowerShell stays as the fallback.
+
+### Changed
+- **String tables merged.** All interface strings added after the core table now live in one file, `weather_monitor/i18n_extra.py` (842 keys for each of the 8 languages). The temporary `i18n_late*` and `i18n_new_*` modules are removed.
+- The version is now 1.5.5.
+
+### Notes
+- Some labels are still English: the safety checklists on the Alerts page, and level words and a few labels on the Health page.
+
 ## 1.5.4 - 2026-12-24
 
 ### Changed

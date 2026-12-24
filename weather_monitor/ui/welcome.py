@@ -82,13 +82,13 @@ class WelcomeView(tk.Frame):
 
         self.footer = tk.Frame(self.panel, bg=theme.CARD)
         self.footer.grid(row=2, column=0, sticky="ew", padx=38, pady=(10, 30))
-        self.back_btn = PillButton(self.footer, "Back", command=self.back, variant="ghost",
+        self.back_btn = PillButton(self.footer, i18n.t("welcome.back"), command=self.back, variant="ghost",
                                    height=40, width=96, font=theme.font(9, "bold"))
         self.back_btn.pack(side="left")
-        self.next_btn = PillButton(self.footer, "Continue", command=self.next, height=40,
+        self.next_btn = PillButton(self.footer, i18n.t("welcome.continue"), command=self.next, height=40,
                                    width=150, icon="arrow", font=theme.font(9, "bold"))
         self.next_btn.pack(side="right")
-        self.skip = tk.Label(self.footer, text="Skip setup", font=theme.font(8), fg=theme.MUTED,
+        self.skip = tk.Label(self.footer, text=i18n.t("welcome.skip"), font=theme.font(8), fg=theme.MUTED,
                              bg=theme.CARD, cursor="hand2")
         self.skip.pack(side="right", padx=12)
         self.skip.bind("<Button-1>", lambda e: self.finish())
@@ -101,7 +101,7 @@ class WelcomeView(tk.Frame):
         if self.app.settings.has_place:
             p = self.app.settings.place
             self.detected_place = p
-            self.location_line.config(text=f"Current: {p['name']}")
+            self.location_line.config(text=i18n.t("welcome.current", name=p['name']))
 
     def _start_anim(self):
         self._draw_hero()
@@ -118,18 +118,17 @@ class WelcomeView(tk.Frame):
             return
         pad = min(64, int(w * 0.08))
         text_w = max(240, w - pad * 2 - 40)
-        self.hero.create_text(pad, h * 0.17, text="Weather alerts that\nreach you first.",
+        self.hero.create_text(pad, h * 0.17, text=i18n.t("welcome.hero_title"),
                               anchor="nw", font=theme.font(26, "bold"), fill="#F2F7FF",
                               width=text_w, tags="art")
         self.hero.create_text(pad, h * 0.17 + 104, anchor="nw", tags="art", fill="#9DBCDA",
                               font=theme.font(10), width=text_w,
-                              text="Live conditions, alerts and rain radar for any place on Earth. "
-                                   "Free data. No account. Runs on your desktop.")
+                              text=i18n.t("welcome.hero_text"))
         bullets = [
-            ("bell", "Windows notifications for tornado, storm, flood and more"),
-            ("radar", "Animated rain radar for your area"),
-            ("sun", "Current weather, feels-like, humidity, wind and pressure"),
-            ("forecast", "7-day and 24-hour forecast"),
+            ("bell", i18n.t("welcome.bullet_alerts")),
+            ("radar", i18n.t("welcome.bullet_radar")),
+            ("sun", i18n.t("welcome.bullet_weather")),
+            ("forecast", i18n.t("welcome.bullet_forecast")),
         ]
         y = h * 0.52
         for icon, text in bullets:
@@ -151,17 +150,16 @@ class WelcomeView(tk.Frame):
     # ------------------------------------------------------------------ steps
     def _step_welcome(self):
         page = tk.Frame(self.body, bg=theme.CARD)
-        label(page, "Welcome", 20, "bold", theme.TEXT, bg=theme.CARD).pack(anchor="w", pady=(10, 6))
-        label(page, "This monitor checks the weather for your location and tells you about "
-                    "dangerous conditions, even when the window is closed.",
+        label(page, i18n.t("welcome.title"), 20, "bold", theme.TEXT, bg=theme.CARD).pack(anchor="w", pady=(10, 6))
+        label(page, i18n.t("welcome.intro"),
               9, fg=theme.MUTED, bg=theme.CARD, wraplength=330, justify="left").pack(anchor="w")
         card = RoundCard(page, radius=16, pad=18)
         card.pack(fill="x", pady=22)
         rows = [
-            ("pin", "1. Pick your place", "Any city, town or village on Earth."),
-            ("refresh", "2. Choose a refresh time", "Five minutes is a good default."),
-            ("sound", "3. Add your alert sounds", "Use your own .mp3 files for the four big warnings."),
-            ("bell", "4. Turn on notifications", "Windows toasts and optional sound."),
+            ("pin", i18n.t("welcome.step1_title"), i18n.t("welcome.step1_text")),
+            ("refresh", i18n.t("welcome.step2_title"), i18n.t("welcome.step2_text")),
+            ("sound", i18n.t("welcome.step3_title"), i18n.t("welcome.step3_text")),
+            ("bell", i18n.t("welcome.step4_title"), i18n.t("welcome.step4_text")),
         ]
         for icon, title, text in rows:
             r = tk.Frame(card.body, bg=card.fill)
@@ -173,15 +171,14 @@ class WelcomeView(tk.Frame):
             t.pack(side="left", padx=10)
             label(t, title, 9, "bold", theme.TEXT, bg=card.fill).pack(anchor="w")
             label(t, text, 8, fg=theme.MUTED, bg=card.fill).pack(anchor="w")
-        label(page, "Everything runs offline-friendly: your last weather data is saved "
-                    "and shown again if the connection drops.",
+        label(page, i18n.t("welcome.offline_note"),
               8, fg=theme.MUTED_DIM, bg=theme.CARD, wraplength=330, justify="left").pack(anchor="w")
         return page
 
     def _step_location(self):
         page = tk.Frame(self.body, bg=theme.CARD)
-        label(page, "Where are you?", 18, "bold", theme.TEXT, bg=theme.CARD).pack(anchor="w", pady=(6, 4))
-        label(page, "Search for a town or city, or let the app find you from your internet address.",
+        label(page, i18n.t("welcome.where"), 18, "bold", theme.TEXT, bg=theme.CARD).pack(anchor="w", pady=(6, 4))
+        label(page, i18n.t("welcome.where_note"),
               9, fg=theme.MUTED, bg=theme.CARD, wraplength=330, justify="left").pack(anchor="w")
         row = tk.Frame(page, bg=theme.CARD)
         row.pack(fill="x", pady=(16, 8))
@@ -190,15 +187,15 @@ class WelcomeView(tk.Frame):
                                         bg=theme.CARD)
         self.search_entry.pack(side="left", fill="x", expand=True)
         self.search_entry.entry.bind("<Return>", lambda e: self.do_search())
-        PillButton(row, "Search", command=self.do_search, height=40, width=86,
+        PillButton(row, i18n.t("common.search"), command=self.do_search, height=40, width=86,
                    font=theme.font(9, "bold")).pack(side="left", padx=(8, 0))
-        detect = PillButton(page, "Detect my location", command=self.detect, variant="soft",
+        detect = PillButton(page, i18n.t("welcome.detect"), command=self.detect, variant="soft",
                             icon="pin", height=36, font=theme.font(9, "bold"))
         detect.pack(anchor="w")
         picker = PillButton(page, i18n.t("settings.map_pick"), command=self._open_map_picker,
                             variant="ghost", icon="pin", height=34, font=theme.font(9, "bold"))
         picker.pack(anchor="w", pady=(6, 0))
-        self.location_line = label(page, "No place selected yet.", 8, fg=theme.MUTED, bg=theme.CARD)
+        self.location_line = label(page, i18n.t("welcome.no_place"), 8, fg=theme.MUTED, bg=theme.CARD)
         self.location_line.pack(anchor="w", pady=(12, 4))
         self.results_box = tk.Frame(page, bg=theme.CARD)
         self.results_box.pack(fill="both", expand=True)
@@ -207,17 +204,18 @@ class WelcomeView(tk.Frame):
 
     def _step_units(self):
         page = tk.Frame(self.body, bg=theme.CARD)
-        label(page, "Your units", 18, "bold", theme.TEXT, bg=theme.CARD).pack(anchor="w", pady=(6, 4))
-        label(page, "Change these later in Settings.", 9, fg=theme.MUTED, bg=theme.CARD).pack(anchor="w")
+        label(page, i18n.t("welcome.units_title"), 18, "bold", theme.TEXT, bg=theme.CARD).pack(anchor="w", pady=(6, 4))
+        label(page, i18n.t("welcome.units_note"), 9, fg=theme.MUTED, bg=theme.CARD).pack(anchor="w")
         card = RoundCard(page, radius=16, pad=18)
         card.pack(fill="x", pady=18)
-        self.temp_seg = self._row(card, "Temperature", [("c", "Celsius"), ("f", "Fahrenheit")], "c")
-        self.wind_seg = self._row(card, "Wind", [("kmh", "km/h"), ("mph", "mph"), ("ms", "m/s")], "kmh")
-        self.pressure_seg = self._row(card, "Pressure", [("hpa", "hPa"), ("inhg", "inHg")], "hpa")
-        self.refresh_seg = self._row(card, "Refresh every", [(str(m), f"{m} min") for m in
-                                                              config.REFRESH_CHOICES], "5")
-        note = label(page, "A refresh every 5 minutes is recommended. Faster refresh uses a little "
-                           "more data; 1 minute is the fastest.",
+        self.temp_seg = self._row(card, i18n.t("welcome.temperature"),
+                                  [("c", i18n.t("welcome.celsius")), ("f", i18n.t("welcome.fahrenheit"))], "c")
+        self.wind_seg = self._row(card, i18n.t("welcome.wind"), [("kmh", "km/h"), ("mph", "mph"), ("ms", "m/s")], "kmh")
+        self.pressure_seg = self._row(card, i18n.t("common.pressure"), [("hpa", "hPa"), ("inhg", "inHg")], "hpa")
+        self.refresh_seg = self._row(card, i18n.t("welcome.refresh_every"),
+                                     [(str(m), i18n.t("common.minutes", count=m)) for m in
+                                      config.REFRESH_CHOICES], "5")
+        note = label(page, i18n.t("welcome.refresh_note"),
                      8, fg=theme.MUTED_DIM, bg=theme.CARD, wraplength=330, justify="left")
         note.pack(anchor="w")
         return page
@@ -232,9 +230,8 @@ class WelcomeView(tk.Frame):
 
     def _step_sounds(self):
         page = tk.Frame(self.body, bg=theme.CARD)
-        label(page, "Alert sounds", 18, "bold", theme.TEXT, bg=theme.CARD).pack(anchor="w", pady=(6, 4))
-        label(page, "Choose your .mp3 files for the four most urgent warnings. "
-                    "If you skip this, the app uses the emergency tone of your country.",
+        label(page, i18n.t("welcome.sounds_title"), 18, "bold", theme.TEXT, bg=theme.CARD).pack(anchor="w", pady=(6, 4))
+        label(page, i18n.t("welcome.sounds_note"),
               9, fg=theme.MUTED, bg=theme.CARD, wraplength=330, justify="left").pack(anchor="w")
         card = RoundCard(page, radius=16, pad=16)
         card.pack(fill="x", pady=14)
@@ -244,17 +241,17 @@ class WelcomeView(tk.Frame):
             row.pack(fill="x", pady=5)
             left = tk.Frame(row, bg=card.fill)
             left.pack(side="left", fill="x", expand=True)
-            label(left, config.SOUND_LABELS[key], 9, "bold", theme.TEXT, bg=card.fill).pack(anchor="w")
-            status = label(left, "Built-in tone", 8, fg=theme.MUTED, bg=card.fill)
+            label(left, i18n.t(f"sound.{key}"), 9, "bold", theme.TEXT, bg=card.fill).pack(anchor="w")
+            status = label(left, i18n.t("welcome.built_in_tone"), 8, fg=theme.MUTED, bg=card.fill)
             status.pack(anchor="w")
             self.sound_labels[key] = status
-            PillButton(row, "Choose", command=lambda k=key: self.choose_sound(k), height=30,
+            PillButton(row, i18n.t("welcome.choose"), command=lambda k=key: self.choose_sound(k), height=30,
                        width=84, variant="soft", font=theme.font(8, "bold")).pack(side="right")
-            PillButton(row, "Test", command=lambda k=key: self.test_sound(k), height=30, width=64,
+            PillButton(row, i18n.t("common.test"), command=lambda k=key: self.test_sound(k), height=30, width=64,
                        variant="ghost", font=theme.font(8)).pack(side="right", padx=6)
         r = tk.Frame(page, bg=theme.CARD)
         r.pack(fill="x", pady=8)
-        label(r, "Play a sound with alerts", 9, fg=theme.TEXT_SOFT, bg=theme.CARD).pack(side="left")
+        label(r, i18n.t("welcome.play_sound"), 9, fg=theme.TEXT_SOFT, bg=theme.CARD).pack(side="left")
         self.sound_toggle = Toggle(r, self.app.settings.get("sound_enabled", True),
                                    self._set_sound_enabled, bg=theme.CARD)
         self.sound_toggle.pack(side="right")
@@ -262,35 +259,32 @@ class WelcomeView(tk.Frame):
 
     def _step_notify(self):
         page = tk.Frame(self.body, bg=theme.CARD)
-        label(page, "Never miss a warning", 18, "bold", theme.TEXT, bg=theme.CARD).pack(anchor="w",
+        label(page, i18n.t("welcome.notify_title"), 18, "bold", theme.TEXT, bg=theme.CARD).pack(anchor="w",
                                                                                        pady=(6, 4))
-        label(page, "Windows shows a notification for each new alert. The app also flashes its "
-                    "taskbar button.", 9, fg=theme.MUTED, bg=theme.CARD, wraplength=330,
+        label(page, i18n.t("welcome.notify_note"), 9, fg=theme.MUTED, bg=theme.CARD, wraplength=330,
               justify="left").pack(anchor="w")
         card = RoundCard(page, radius=16, pad=18)
         card.pack(fill="x", pady=18)
         r1 = tk.Frame(card.body, bg=card.fill)
         r1.pack(fill="x", pady=6)
-        label(r1, "Windows notifications", 9, "bold", theme.TEXT, bg=card.fill).pack(side="left")
+        label(r1, i18n.t("alerts.notifications"), 9, "bold", theme.TEXT, bg=card.fill).pack(side="left")
         self.notify_toggle = Toggle(r1, self.app.settings.get("notifications", True), None, bg=card.fill)
         self.notify_toggle.pack(side="right")
         r2 = tk.Frame(card.body, bg=card.fill)
         r2.pack(fill="x", pady=6)
-        label(r2, "Official warnings (US NWS, GDACS)", 9, fg=theme.TEXT_SOFT, bg=card.fill).pack(side="left")
+        label(r2, i18n.t("welcome.official_warnings"), 9, fg=theme.TEXT_SOFT, bg=card.fill).pack(side="left")
         self.official_toggle = Toggle(r2, True, None, bg=card.fill)
         self.official_toggle.pack(side="right")
         r3 = tk.Frame(card.body, bg=card.fill)
         r3.pack(fill="x", pady=6)
-        label(r3, "Forecast alerts (every country)", 9, fg=theme.TEXT_SOFT, bg=card.fill).pack(side="left")
+        label(r3, i18n.t("welcome.forecast_alerts"), 9, fg=theme.TEXT_SOFT, bg=card.fill).pack(side="left")
         self.forecast_toggle = Toggle(r3, True, None, bg=card.fill)
         self.forecast_toggle.pack(side="right")
-        label(card.body, "You can test this now. A test notification will appear in the corner "
-                         "of your screen.", 8, fg=theme.MUTED_DIM, bg=card.fill,
+        label(card.body, i18n.t("welcome.test_note"), 8, fg=theme.MUTED_DIM, bg=card.fill,
               wraplength=380, justify="left").pack(anchor="w", pady=(8, 4))
-        PillButton(card.body, "Send a test notification", command=self.test_toast, height=34,
+        PillButton(card.body, i18n.t("welcome.send_test"), command=self.test_toast, height=34,
                    variant="soft", icon="bell", font=theme.font(9, "bold")).pack(anchor="w")
-        label(page, "Free data from Open-Meteo, RainViewer, NASA GIBS, NWS and GDACS. "
-                    "No account is needed and no data is sent anywhere else.",
+        label(page, i18n.t("welcome.data_note"),
               8, fg=theme.MUTED_DIM, bg=theme.CARD, wraplength=330, justify="left").pack(anchor="w")
         return page
 
@@ -299,13 +293,14 @@ class WelcomeView(tk.Frame):
         self.step = max(0, min(self.steps - 1, index))
         self.pages[self.step].tkraise()
         self.dots.set(self.step)
-        labels = ["Get started", "Continue", "Continue", "Continue", "Finish"]
+        labels = [i18n.t("welcome.get_started"), i18n.t("welcome.continue"),
+                  i18n.t("welcome.continue"), i18n.t("welcome.continue"), i18n.t("welcome.finish")]
         self.next_btn.set_text(labels[self.step])
-        self.back_btn.set_text("Back")
+        self.back_btn.set_text(i18n.t("welcome.back"))
 
     def next(self):
         if self.step == 1 and not self._place_selected():
-            self.location_line.config(text="Please choose a place first, or press Detect.",
+            self.location_line.config(text=i18n.t("welcome.choose_place"),
                                       fg=theme.WARN)
             return
         if self.step == 1:
@@ -337,9 +332,9 @@ class WelcomeView(tk.Frame):
     def do_search(self):
         query = self.search_var.get().strip()
         if len(query) < 2:
-            self.location_line.config(text="Type at least 2 letters of the place name.", fg=theme.WARN)
+            self.location_line.config(text=i18n.t("welcome.type_more"), fg=theme.WARN)
             return
-        self.location_line.config(text=f"Searching for “{query}”…", fg=theme.MUTED)
+        self.location_line.config(text=i18n.t("settings.searching", query=query), fg=theme.MUTED)
         threading.Thread(target=self._search_worker, args=(query,), daemon=True).start()
 
     def _ui(self, callback):
@@ -371,9 +366,9 @@ class WelcomeView(tk.Frame):
         for child in self.results_box.winfo_children():
             child.destroy()
         if not results:
-            self.location_line.config(text="No place found. Try another spelling.", fg=theme.WARN)
+            self.location_line.config(text=i18n.t("welcome.not_found"), fg=theme.WARN)
             return
-        self.location_line.config(text=f"{len(results)} places found. Pick one:", fg=theme.MUTED)
+        self.location_line.config(text=i18n.t("welcome.places_found", count=len(results)), fg=theme.MUTED)
         for place in results:
             card = RoundCard(self.results_box, radius=12, pad=10, hoverable=True, height=54)
             card.pack(fill="x", pady=2)
@@ -390,8 +385,11 @@ class WelcomeView(tk.Frame):
     def _pick(self, place):
         self.detected_place = place
         detail = ", ".join([p for p in (place.get("admin1"), place.get("country")) if p])
-        self.location_line.config(text=f"Selected: {place['name']}" + (f" · {detail}" if detail else ""),
-                                  fg=theme.OK)
+        if detail:
+            self.location_line.config(text=i18n.t("welcome.selected_detail", name=place['name'], detail=detail),
+                                      fg=theme.OK)
+        else:
+            self.location_line.config(text=i18n.t("welcome.selected", name=place['name']), fg=theme.OK)
         for child in self.results_box.winfo_children():
             child.destroy()
 
@@ -402,7 +400,7 @@ class WelcomeView(tk.Frame):
                         on_pick=self._pick)
 
     def detect(self):
-        self.location_line.config(text="Looking up your location…", fg=theme.MUTED)
+        self.location_line.config(text=i18n.t("welcome.looking_up"), fg=theme.MUTED)
         threading.Thread(target=self._detect_worker, daemon=True).start()
 
     def _detect_worker(self):
@@ -411,20 +409,21 @@ class WelcomeView(tk.Frame):
 
     def _detected(self, place):
         if not place:
-            self.location_line.config(text="Could not detect you. Search for your city instead.",
+            self.location_line.config(text=i18n.t("welcome.detect_failed"),
                                       fg=theme.WARN)
             return
         self._pick(place)
         if place.get("approximate"):
             self.location_line.config(
-                text=f"Selected: {place['name']} (approximate, from your internet address)",
+                text=i18n.t("welcome.selected_approx", name=place['name']),
                 fg=theme.OK)
 
     def choose_sound(self, key):
         from tkinter import filedialog
         path = filedialog.askopenfilename(
-            title=f"Choose the sound for {config.SOUND_LABELS[key]}",
-            filetypes=[("MP3 audio", "*.mp3"), ("WAV audio", "*.wav"), ("All files", "*.*")],
+            title=i18n.t("common.choose_sound_title", sound=i18n.t(f"sound.{key}")),
+            filetypes=[(i18n.t("common.mp3_audio"), "*.mp3"), (i18n.t("common.wav_audio"), "*.wav"),
+                       (i18n.t("common.all_files"), "*.*")],
         )
         if not path:
             return
@@ -432,12 +431,12 @@ class WelcomeView(tk.Frame):
             target = sounds.import_sound(path, key)
             self.app.settings.set(f"sounds.{key}", str(target))
             self.app.settings.save()
-            self.sound_labels[key].config(text=f"Your file: {target.name}", fg=theme.OK)
+            self.sound_labels[key].config(text=i18n.t("common.your_file", name=target.name), fg=theme.OK)
             self.test_sound(key)
         except ValueError as exc:
             self.sound_labels[key].config(text=str(exc), fg=theme.EXTREME)
         except OSError as exc:
-            self.sound_labels[key].config(text=f"Could not copy: {exc}", fg=theme.EXTREME)
+            self.sound_labels[key].config(text=i18n.t("welcome.copy_failed", error=exc), fg=theme.EXTREME)
 
     def test_sound(self, key):
         if not self.app.settings.get("sound_enabled", True):

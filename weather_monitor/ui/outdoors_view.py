@@ -173,14 +173,14 @@ class OutdoorsPage(tk.Frame):
             level = str(data.get(key) or "none")
             self._row(body, fill, i18n.t(label_key),
                       i18n.t("common.none") if level == "none" else i18n.t(f"outdoors.risk_{level}"))
-        self._source(body, fill, "Open-Meteo · snowfall, snow depth, visibility, freezing level")
+        self._source(body, fill, i18n.t("outdoors.source_snow"))
 
     # ------------------------------------------------------------------ river
     def _build_river(self):
         c = self._card("river", i18n.t("outdoors.river"), "wave", "#4FC3F7")
-        self._num_entry("river_radius", c["controls"], c["fill"], "radius km",
+        self._num_entry("river_radius", c["controls"], c["fill"], i18n.t("outdoors.radius_km"),
                         "river.radius_km", 80, integer=True, refresh=True, width=5)
-        self._num_entry("river_rise", c["controls"], c["fill"], "rise m/6 h",
+        self._num_entry("river_rise", c["controls"], c["fill"], i18n.t("outdoors.rise_limit"),
                         "river.rise_m", 0.5)
 
     def _render_river(self):
@@ -193,8 +193,9 @@ class OutdoorsPage(tk.Frame):
         if not data:
             self._note(body, fill, i18n.t("outdoors.waiting"))
             return
-        if not data.get("covered"):
-            self._note(body, fill, i18n.t("outdoors.river_none"))
+        if data.get("covered") is False:
+            c["chip"].set(i18n.t("outdoors.not_here"), theme.MUTED)
+            self._note(body, fill, i18n.t("outdoors.river_coverage"))
             return
         gauges = data.get("gauges") or []
         if not gauges:
@@ -225,7 +226,7 @@ class OutdoorsPage(tk.Frame):
             if isinstance(rise, (int, float)):
                 trend_text += f" ({rise:+.2f} m/6 h)"
             self._row(body, fill, i18n.t("outdoors.river_trend"), trend_text)
-        self._source(body, fill, "NOAA NWPS · United States rivers · flood stage alerts")
+        self._source(body, fill, i18n.t("outdoors.source_river"))
 
     # ------------------------------------------------------------------ tides
     def _build_tides(self):
@@ -253,9 +254,12 @@ class OutdoorsPage(tk.Frame):
             self._note(body, fill, i18n.t("outdoors.waiting"))
             return
         station = data.get("station") or {}
-        if not data.get("covered") or not station:
-            self._note(body, fill, i18n.t("outdoors.tide_none") if data.get("covered")
-                       else i18n.t("outdoors.tide_none"))
+        if data.get("covered") is False:
+            c["chip"].set(i18n.t("outdoors.not_here"), theme.MUTED)
+            self._note(body, fill, i18n.t("outdoors.tide_coverage"))
+            return
+        if not station:
+            self._note(body, fill, i18n.t("outdoors.tide_none"))
             return
         label(body, f"{station.get('name') or station.get('id')} · {station.get('id')}",
               9, "bold", theme.TEXT, bg=fill).pack(anchor="w", pady=(2, 2))
@@ -273,7 +277,7 @@ class OutdoorsPage(tk.Frame):
             self._row(body, fill, "MHHW", text)
         self._row(body, fill, i18n.t("outdoors.tide_risk"), i18n.t(f"outdoors.risk_{level}")
                   if level in ("low", "moderate", "severe", "high", "watch") else i18n.t("common.none"))
-        self._source(body, fill, "NOAA CO-OPS tide predictions · astronomical tide only")
+        self._source(body, fill, i18n.t("outdoors.source_tides"))
 
     # ------------------------------------------------------------------ cyclones
     def _build_cyclones(self):
@@ -291,6 +295,10 @@ class OutdoorsPage(tk.Frame):
             self._note(body, fill, i18n.t("outdoors.waiting"))
             return
         storms = data.get("storms") or []
+        if data.get("covered") is False:
+            c["chip"].set(i18n.t("outdoors.not_here"), theme.MUTED)
+            self._note(body, fill, i18n.t("outdoors.cyclone_coverage"))
+            return
         if not data.get("available"):
             self._note(body, fill, str(data.get("error") or i18n.t("health.no_data")))
             return
@@ -298,7 +306,7 @@ class OutdoorsPage(tk.Frame):
             self._note(body, fill, i18n.t("outdoors.cyclone_none"))
             return
         for storm in storms[:3]:
-            name = f"{storm.get('classification_label') or 'Cyclone'} {storm.get('name') or ''}".strip()
+            name = f"{storm.get('classification_label') or i18n.t('outdoors.cyclone_default')} {storm.get('name') or ''}".strip()
             label(body, name, 9, "bold", theme.TEXT, bg=fill).pack(anchor="w", pady=(6, 1))
             wind = storm.get("wind_kmh")
             self._row(body, fill, i18n.t("outdoors.cyclone_wind"),
@@ -321,12 +329,12 @@ class OutdoorsPage(tk.Frame):
                 bits.append(f"{closest:.0f} km / {hours} h")
             if bits:
                 self._row(body, fill, "→", " · ".join(bits))
-        self._source(body, fill, "NOAA National Hurricane Center · Atlantic and Pacific")
+        self._source(body, fill, i18n.t("outdoors.source_cyclones"))
 
     # ------------------------------------------------------------------ smoke
     def _build_smoke(self):
         c = self._card("smoke", i18n.t("outdoors.smoke"), "fire", "#FFB35C")
-        self._num_entry("smoke_limit", c["controls"], c["fill"], "PM2.5 limit",
+        self._num_entry("smoke_limit", c["controls"], c["fill"], i18n.t("outdoors.pm25_limit"),
                         "smoke.pm25_limit", 35.0, width=5)
 
     def _render_smoke(self):
@@ -351,23 +359,23 @@ class OutdoorsPage(tk.Frame):
         nearest = data.get("nearest_fire")
         upwind = data.get("upwind_fire")
         if isinstance(nearest, dict):
-            text = str(nearest.get("title") or "Wildfire")
+            text = str(nearest.get("title") or i18n.t("outdoors.wildfire"))
             if isinstance(nearest.get("distance_km"), (int, float)):
                 text += f" · {nearest['distance_km']:.0f} km {nearest.get('direction') or ''}".rstrip()
             self._row(body, fill, i18n.t("outdoors.smoke_fire"), text)
         if isinstance(upwind, dict):
-            text = str(upwind.get("title") or "Wildfire")
+            text = str(upwind.get("title") or i18n.t("outdoors.wildfire"))
             if isinstance(upwind.get("distance_km"), (int, float)):
                 text += f" · {upwind['distance_km']:.0f} km {upwind.get('direction') or ''}".rstrip()
             self._row(body, fill, i18n.t("outdoors.smoke_upwind"), text)
         if not isinstance(nearest, dict):
             self._note(body, fill, i18n.t("outdoors.smoke_none"))
-        self._source(body, fill, "NASA EONET active fires + Open-Meteo air and wind")
+        self._source(body, fill, i18n.t("outdoors.source_smoke"))
 
     # ------------------------------------------------------------------ garden
     def _build_garden(self):
         c = self._card("garden", i18n.t("outdoors.garden"), "sun", "#7BE495")
-        self._num_entry("soil_limit", c["controls"], c["fill"], "Soil %",
+        self._num_entry("soil_limit", c["controls"], c["fill"], i18n.t("outdoors.soil_pct"),
                         "garden.soil_min_pct", 15.0, width=5)
 
     def _render_garden(self):
@@ -398,7 +406,7 @@ class OutdoorsPage(tk.Frame):
         self._row(body, fill, i18n.t("outdoors.rain_24h"),
                   f"{rain:.1f} mm" if isinstance(rain, (int, float)) else "—")
         gdd = data.get("gdd_7d")
-        self._row(body, fill, "GDD 7 d", f"{gdd:.0f}" if isinstance(gdd, (int, float)) else "—")
+        self._row(body, fill, i18n.t("outdoors.gdd_7d"), f"{gdd:.0f}" if isinstance(gdd, (int, float)) else "—")
         frost = data.get("frost_risk") or "none"
         frost_text = {"frost": i18n.t("outdoors.frost_frost"),
                       "hard_frost": i18n.t("outdoors.frost_hard")}.get(frost, i18n.t("common.none"))
@@ -411,7 +419,7 @@ class OutdoorsPage(tk.Frame):
         self._row(body, fill, i18n.t("outdoors.advice"), advice_text, theme.ACCENT2)
         _risk_chip(c["chip"], {"frost": "moderate", "hard_frost": "severe"}.get(frost, "none"),
                    fill)
-        self._source(body, fill, "Open-Meteo soil, evapotranspiration and temperature forecast")
+        self._source(body, fill, i18n.t("outdoors.source_garden"))
 
     # ------------------------------------------------------------------ solar
     def _build_solar(self):
@@ -421,14 +429,14 @@ class OutdoorsPage(tk.Frame):
                                    self._set_solar_enabled, width=36, height=20,
                                    bg=c["fill"])
         self.solar_toggle.pack(side="right")
-        label(c["controls"], "Solar", 8, fg=theme.MUTED, bg=c["fill"]).pack(side="left")
+        label(c["controls"], i18n.t("outdoors.solar_toggle"), 8, fg=theme.MUTED, bg=c["fill"]).pack(side="left")
         self._num_entry("solar_kwp", c["controls"], c["fill"], "kWp", "solar.kwp", 1.0,
                         refresh=True, width=4)
-        self._num_entry("solar_tilt", c["controls"], c["fill"], "Tilt °", "solar.tilt", 30,
+        self._num_entry("solar_tilt", c["controls"], c["fill"], i18n.t("outdoors.solar_tilt"), "solar.tilt", 30,
                         refresh=True, width=4)
-        self._num_entry("solar_azimuth", c["controls"], c["fill"], "Azimuth °",
+        self._num_entry("solar_azimuth", c["controls"], c["fill"], i18n.t("outdoors.solar_azimuth"),
                         "solar.azimuth", 180, refresh=True, width=4)
-        self._num_entry("solar_low_kwh", c["controls"], c["fill"], "Low kWh",
+        self._num_entry("solar_low_kwh", c["controls"], c["fill"], i18n.t("outdoors.solar_limit"),
                         "solar.low_kwh", 1.0, width=4)
 
     def _set_solar_enabled(self, value):
@@ -467,7 +475,7 @@ class OutdoorsPage(tk.Frame):
             kwh = days[2].get("kwh")
             if isinstance(kwh, (int, float)):
                 self._row(body, fill, str(days[2].get("date") or "—"), f"{kwh:.1f} kWh")
-        self._source(body, fill, "Open-Meteo tilted irradiance · estimate, not a metered reading")
+        self._source(body, fill, i18n.t("outdoors.source_solar"))
 
     # ------------------------------------------------------------------ indoor
     def _build_indoor(self):
@@ -522,7 +530,7 @@ class OutdoorsPage(tk.Frame):
         self._row(body, fill, i18n.t("outdoors.window"), advice, theme.ACCENT2)
         if data.get("stale"):
             self._note(body, fill, i18n.t("station.stale"))
-        self._source(body, fill, "Home station + Open-Meteo conditions")
+        self._source(body, fill, i18n.t("outdoors.source_home"))
 
     # ------------------------------------------------------------------ data
     def on_show(self):

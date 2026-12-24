@@ -101,18 +101,18 @@ class HeroCard(GradientCard):
                 self.configure(height=250)
                 h = 250
             failed = self.app.status == "error"
-            self.create_text(32, 34, text="NO DATA YET" if failed else "LOADING WEATHER",
+            self.create_text(32, 34, text=i18n.t("dash.no_data_yet") if failed else i18n.t("dash.loading"),
                              anchor="w", tags="txt", font=theme.font(9, "bold"),
                              fill=theme.EXTREME if failed else "#8FB6DC")
             self.create_text(32, 78, text="—", anchor="w", tags="txt", font=theme.font(46, "bold"),
                              fill="#F2F7FF")
-            message = (self.app.error_text or "The weather service did not answer.") if failed \
-                else "Connecting to Open-Meteo…"
+            message = (self.app.error_text or i18n.t("dash.service_no_answer")) if failed \
+                else i18n.t("dash.connecting")
             self.create_text(32, 142, text=message, anchor="w", tags="txt",
                              font=theme.font(11, "bold"),
                              fill=theme.WARN if failed else "#C7D8EA", width=w - 340)
-            hint = ("Retrying every minute. Check your internet connection, or press F5." if failed
-                    else "Free data, no account needed.")
+            hint = (i18n.t("dash.retry_hint") if failed
+                    else i18n.t("dash.free_data_hint"))
             self.create_text(32, 142 + (46 if failed else 26), text=hint, anchor="w", tags="txt",
                              font=theme.font(8), fill="#93A9C4", width=w - 340)
             if failed:
@@ -122,7 +122,7 @@ class HeroCard(GradientCard):
         daily = weather["daily"]
         hi = (daily.get("tmax") or [None])[0]
         lo = (daily.get("tmin") or [None])[0]
-        name = place.get("name") or "Your location"
+        name = place.get("name") or i18n.t("dash.your_location")
         code = cur.get("code")
         box_w = int(min(290, w * 0.38))
         art_x = w - box_w - 12
@@ -151,12 +151,14 @@ class HeroCard(GradientCard):
         name_text = self._fit_text(name.upper(), f_place, left_w)
         parts = []
         if hi is not None:
-            parts.append(f"H {fmt_temp(hi, unit)}°")
+            parts.append(i18n.t("dash.high_short", value=fmt_temp(hi, unit)))
         if lo is not None:
-            parts.append(f"L {fmt_temp(lo, unit)}°")
+            parts.append(i18n.t("dash.low_short", value=fmt_temp(lo, unit)))
         gust = cur.get("gust")
         if gust:
-            parts.append(f"Gusts {fmt_speed(gust, self.app.settings.wind_unit())} {speed_unit_label(self.app.settings.wind_unit())}")
+            gust_text = (f"{fmt_speed(gust, self.app.settings.wind_unit())} "
+                         f"{speed_unit_label(self.app.settings.wind_unit())}")
+            parts.append(i18n.t("dash.gusts", value=gust_text))
         hilo_text = self._fit_text("   ·   ".join(parts), f_hilo, left_w) if parts else ""
         rain_note = self._fit_text(self._rain_note(weather), f_note, left_w)
         snow_note = ""
@@ -166,7 +168,7 @@ class HeroCard(GradientCard):
         except Exception:
             snow_note = ""
         yesterday = self._fit_text(self._yesterday_note(cur, unit), f_yest, left_w)
-        condition_text = self._fit_text(theme.condition_text(code), f_cond, left_w)
+        condition_text = self._fit_text(theme.condition_label(code), f_cond, left_w)
         feels_text = self._fit_text(
             f"{i18n.t('dash.feels')} {fmt_temp(cur.get('feels'), unit, with_unit=True)}",
             f_feels, left_w)
@@ -234,7 +236,7 @@ class HeroCard(GradientCard):
                              font=f_yest, fill="#9FC0DE")
         if self.app.last_update:
             age = human_time_ago(time.time() - self.app.last_update)
-            self.create_text(w - 24, h - 22, text=f"Updated {age}", anchor="e", tags="txt",
+            self.create_text(w - 24, h - 22, text=f"{i18n.t('app.updated')} {age}", anchor="e", tags="txt",
                              font=theme.font(8), fill="#7F97B4")
         kind = theme.condition_kind(code or 0)
         self.draw_art(kind, cur.get("is_day", True), 0.04)
@@ -290,7 +292,10 @@ class AlertPill(tk.Canvas):
         self.create_text(44, 15, text=truncate(self.alert.title, 34), anchor="w",
                          font=theme.font(9, "bold"), fill=theme.TEXT)
         sub = self.alert.place or self.alert.area or self.alert.source
-        self.create_text(44, 31, text=truncate(f"{theme.SEVERITY_LABEL.get(self.alert.severity, '')} · {sub}", 46),
+        sev = self.alert.severity
+        sev_label = (i18n.t(f"dash.severity_{sev}")
+                     if sev in ("minor", "moderate", "severe", "extreme") else "")
+        self.create_text(44, 31, text=truncate(f"{sev_label} · {sub}", 46),
                          anchor="w", font=theme.font(8), fill=theme.MUTED)
 
 
@@ -319,7 +324,7 @@ class AlertStrip(tk.Frame):
                     return
                 paint.round_rect(c, 0, 2, w, 42, 12, fill=mix(theme.OK, theme.CARD, 0.88), outline="")
                 draw_icon(c, "shield", 24, 22, 16, theme.OK, 1.6)
-                place = self.app.settings.place.get("name", "your area")
+                place = self.app.settings.place.get("name", i18n.t("dash.your_area"))
                 c.create_text(44, 22, text=i18n.t("dash.no_alerts", place=place), anchor="w",
                               font=theme.font(9, "bold"),
                               fill=mix(theme.OK, theme.TEXT, 0.18))
@@ -424,7 +429,8 @@ class DayTile(tk.Canvas):
         if self.prob:
             paint.round_rect(self, 13, 100, 13 + max(4, bar_w * self.prob / 100), 104, 2,
                              fill=theme.ACCENT, outline="")
-        self.create_text(w / 2, 114, text=f"{self.prob:.0f}% rain", font=theme.font(7),
+        self.create_text(w / 2, 114, text=i18n.t("dash.rain_chance", value=f"{self.prob:.0f}"),
+                         font=theme.font(7),
                          fill=theme.MUTED_DIM)
 
 
@@ -453,7 +459,7 @@ class ForecastStrip(RoundCard):
             child.destroy()
         weather = self.app.weather
         if not weather:
-            label(self.row, "Waiting for forecast data…", 9, fg=theme.MUTED, bg=self.fill).pack()
+            label(self.row, i18n.t("dash.waiting_forecast"), 9, fg=theme.MUTED, bg=self.fill).pack()
             self.best.config(text="")
             return
         self._show_best(weather)
@@ -947,35 +953,38 @@ class DashboardPage(tk.Frame):
         if feels is not None and actual is not None:
             delta = feels - actual
             if abs(delta) < 0.5:
-                note = "Same as the air temperature"
+                note = i18n.t("dash.feels_same")
             else:
                 delta_text = fmt_temp_delta(abs(delta), unit)
-                note = (f"{delta_text}° {'warmer' if delta > 0 else 'colder'} "
-                        "than the air temperature")
+                key = "dash.feels_warmer" if delta > 0 else "dash.feels_colder"
+                note = i18n.t(key, delta=delta_text)
             self.m_feels.set(f"{fmt_temp(feels, unit)}°", note,
                              fraction=clamp((feels + 25) / 75, 0.02, 1), raw=feels)
 
         humidity = cur.get("humidity")
         if humidity is not None:
-            desc = ("Very dry" if humidity < 30 else "Dry" if humidity < 45 else
-                    "Comfortable" if humidity < 65 else "Humid" if humidity < 85 else "Very humid")
+            desc = (i18n.t("dash.very_dry") if humidity < 30 else i18n.t("dash.dry")
+                    if humidity < 45 else i18n.t("dash.comfortable") if humidity < 65
+                    else i18n.t("dash.humid") if humidity < 85 else i18n.t("dash.very_humid"))
             dew = cur.get("dew_point")
-            note = f"{desc} · dew point {fmt_temp(dew, unit)}°" if dew is not None else desc
+            note = (f"{desc} · {i18n.t('dash.dew_point', value=fmt_temp(dew, unit))}"
+                    if dew is not None else desc)
             self.m_humidity.set(f"{humidity:.0f}%", note, fraction=humidity / 100)
 
         wind = cur.get("wind")
         if wind is not None:
             from ..utils import compass_long
             direction = cur.get("wind_dir")
-            note = f"From {compass_long(direction)}"
+            note = i18n.t("dash.wind_from", value=compass_long(direction))
             gust = cur.get("gust")
             if gust:
-                note += f" · gusts {fmt_speed(gust, wind_unit)}"
+                note += i18n.t("dash.gusts_suffix", value=fmt_speed(gust, wind_unit))
             self.m_wind.set(f"{fmt_speed(wind, wind_unit)} {speed_unit_label(wind_unit)}",
                             note, raw=wind, direction=direction)
 
         pressure = cur.get("pressure")
         if pressure is not None:
-            trend = "High" if pressure >= 1015 else "Low" if pressure <= 1005 else "Normal"
+            trend = ("dash.pressure_high" if pressure >= 1015 else
+                     "dash.pressure_low" if pressure <= 1005 else "dash.pressure_normal")
             self.m_pressure.set(f"{fmt_pressure(pressure, pressure_unit)} {pressure_unit_label(pressure_unit)}",
-                                f"{trend} for the area", fraction=clamp((pressure - 970) / 70, 0.05, 1))
+                                i18n.t(trend), fraction=clamp((pressure - 970) / 70, 0.05, 1))

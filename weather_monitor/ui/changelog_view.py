@@ -50,7 +50,8 @@ class ChangelogPage(tk.Frame):
         head = tk.Frame(self, bg=theme.BG)
         head.grid(row=0, column=0, sticky="ew", pady=(0, 10))
         label(head, i18n.t("changelog.title"), 16, "bold", theme.TEXT).pack(side="left")
-        self.version_chip = tk.Label(head, text=f"version {config.VERSION}", font=theme.font(8, "bold"),
+        self.version_chip = tk.Label(head, text=i18n.t("changelog.version", version=config.VERSION),
+                                     font=theme.font(8, "bold"),
                                      fg=theme.ACCENT, bg=theme.BG)
         self.version_chip.pack(side="left", padx=10)
 
@@ -84,7 +85,7 @@ class ChangelogPage(tk.Frame):
             except OSError:
                 continue
         if not text:
-            label(self.scroll.inner, "Changelog file not found.", 9, fg=theme.MUTED,
+            label(self.scroll.inner, i18n.t("changelog.missing"), 9, fg=theme.MUTED,
                   bg=self.fill_color).pack(anchor="w")
             return
         for kind, content in parse_markdown(text)[:400]:

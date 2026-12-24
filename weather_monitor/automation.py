@@ -18,24 +18,25 @@ USER_AGENT = "WeatherAlertMonitor"
 
 def validate_url(url: str) -> tuple[bool, str]:
     """Accept only http:// or https:// URLs with a host."""
+    from . import i18n
     text = str(url or "").strip()
     if not text:
-        return False, "Enter a web address."
+        return False, i18n.t("automation.err_empty")
     if any(ch.isspace() or ord(ch) < 32 for ch in text):
-        return False, "The address must not contain spaces."
+        return False, i18n.t("automation.err_spaces")
     try:
         parsed = urllib.parse.urlparse(text)
     except ValueError:
-        return False, "The address is not valid."
+        return False, i18n.t("automation.err_invalid")
     if parsed.scheme.lower() not in ("http", "https"):
-        return False, "Use an http:// or https:// address."
+        return False, i18n.t("automation.err_scheme")
     try:
         host = parsed.hostname
         _ = parsed.port
     except ValueError:
-        return False, "The address has an invalid port."
+        return False, i18n.t("automation.err_port")
     if not host:
-        return False, "The address needs a host name or IP address."
+        return False, i18n.t("automation.err_host")
     return True, "ok"
 
 

@@ -5,6 +5,7 @@ import json
 import os
 import sys
 import tempfile
+import threading
 import time
 import traceback
 from pathlib import Path
@@ -204,16 +205,30 @@ def main() -> int:
             commands.queue_command("open")
             return 0
 
+    from weather_monitor import crash
     from weather_monitor.app import WeatherApp
     toasts.set_process_aumid()
-    app = WeatherApp(settings_path=Path(args.settings) if args.settings else None)
-    _apply_icon(app)
-    if args.page:
-        app.after(600, lambda: app.go_to(args.page))
+    old_sys_hook, old_thread_hook = sys.excepthook, threading.excepthook
+    sys.excepthook = crash.on_sys_exception
+    threading.excepthook = crash.on_thread_exception
     try:
-        app.mainloop()
-    except KeyboardInterrupt:
-        pass
+        app = WeatherApp(settings_path=Path(args.settings) if args.settings else None)
+        _apply_icon(app)
+        app.report_callback_exception = crash.on_tk_error
+        if args.page:
+            app.after(600, lambda: app.go_to(args.page))
+        try:
+            app.mainloop()
+        except KeyboardInterrupt:
+            pass
+    except SystemExit:
+        raise
+    except BaseException as exc:  # keep the tray app alive: log and restart
+        crash.handle_fatal(exc)
+        return 1
+    finally:
+        sys.excepthook = old_sys_hook
+        threading.excepthook = old_thread_hook
     return 0
 
 

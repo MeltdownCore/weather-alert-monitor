@@ -81,3 +81,15 @@ def claim_single_instance(name: str = "WeatherAlertMonitor.Running") -> bool:
         return False
     _MUTEX = handle
     return True
+
+
+def release_single_instance() -> None:
+    """Close the mutex now, so a restarted copy can take it at once."""
+    global _MUTEX
+    handle = _MUTEX
+    _MUTEX = None
+    if handle and os.name == "nt":
+        try:
+            ctypes.windll.kernel32.CloseHandle(ctypes.c_void_p(handle))
+        except Exception:
+            pass

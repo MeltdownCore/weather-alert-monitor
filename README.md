@@ -19,6 +19,8 @@ No account. No API key. No payment. No tracking.
 
 ## What is new
 
+**1.5.5:** the first-run setup wizard, Settings, Dashboard, Radar, map picker, Changelog and the remaining Outdoors labels now follow your language; a fatal error writes `logs\crash.log` and the app starts again; new free warning feeds for Hong Kong (HKO) and Brazil (INMET), with Outdoors coverage notes outside their area; native Windows toasts through the Windows Runtime API; and all extra interface strings are merged into one table.
+
 **1.5.4:** the blue background behind the weather art in the mini window is gone, and the art draws directly on the card with deeper colours on light themes.
 
 **1.5.3:** lightning now starts behind the cloud and ends below the cloud base, and thunderstorm with hail weather shows rain, ice stones and lightning under the cloud; and the mini window is larger, with animated weather art, high and low, rain start note, alert count, top alert strip, click actions and a right-click menu.
@@ -76,6 +78,8 @@ No account. No API key. No payment. No tracking.
 - Official MeteoAlarm warnings for 38 European countries (Germany uses DWD).
 - Official Australian Bureau of Meteorology warnings for the state or territory
   of the place (state-wide feeds).
+- Official Hong Kong Observatory warnings for Hong Kong, and INMET warnings for
+  Brazil (matched by the warning polygon around the place).
 - NOAA Storm Prediction Center Day 1 outlooks for severe storms.
 - Environment and Climate Change Canada alerts.
 - Worldwide cyclones, floods, wildfires and tsunamis from GDACS.
@@ -157,7 +161,10 @@ No account. No API key. No payment. No tracking.
   strip. Click the alert strip to open Alerts, double-click to open the main
   window, and right-click for the menu. Drag it anywhere; the position is saved.
 - Toast notifications with action buttons where Windows supports them. An
-  alert is marked sent only after Windows accepts the toast.
+  alert is marked sent only after Windows accepts the toast. Toasts use the
+  native Windows Runtime (winrt) API; PowerShell is only a fallback.
+- Crash logging to the diagnostics log and a limited automatic restart after a
+  fatal error (up to 3 restarts in 10 minutes, then the app stays closed).
 - A sound level choice: all alerts, severe and extreme (default), or extreme only.
 - Daily briefing at a time you choose.
 - Recent alert history and a notification log.
@@ -279,7 +286,13 @@ the app tells you if it cannot. If a sound does not start, try a standard
 
 The interface is available in English, Spanish, German, French, Portuguese,
 Italian, Dutch and Polish. Choose the language in Settings → Appearance.
-Weather feed text stays in the provider's language.
+Translated text includes the first-run setup wizard, Settings, Dashboard,
+Radar, map picker, Outdoors, Changelog, the phone page, weather condition
+names, toast buttons, notices and daily briefings, and the app's own alert text
+(forecast, health, rules, forecast changes, events and Outdoors alerts).
+Official warning text stays in the provider's language. The safety checklists
+on the Alerts page, and level words and a few labels on the Health page, are
+still English.
 
 Settings → Data and privacy has text sizes of 100%, 125% and 150%. The High
 contrast theme is in the theme list. Settings → Appearance has a **Motion**
@@ -304,6 +317,8 @@ control. Segmented controls also accept the Left and Right arrow keys.
 | Germany warnings | [Deutscher Wetterdienst (DWD) WFS](https://maps.dwd.de/geoserver/dwd/ows) | Public domain, no key |
 | Europe warnings (38 countries) | [MeteoAlarm](https://meteoalarm.org) public Atom feeds and region geocodes | Free, no key |
 | Australia warnings | [Bureau of Meteorology](https://www.bom.gov.au/) state RSS feeds | Free, no key |
+| Hong Kong warnings | [Hong Kong Observatory Open Data](https://data.gov.hk/en-data/dataset/hk-hko-rss-weather-warning-information) | Free, no key, credit HKO |
+| Brazil warnings | [INMET](https://portal.inmet.gov.br/avisos) | Free, no key |
 | Diary station data | [Meteostat](https://meteostat.net/) | CC BY 4.0, no key |
 | Global disasters | [GDACS](https://www.gdacs.org/) | Free, no key |
 | Automatic location | [ipapi.co](https://ipapi.co/) | Free tier |
@@ -322,11 +337,13 @@ the download. If Windows Defender flags the file, see
 ## Run from source
 
 ```bash
-python -m pip install pillow
+python -m pip install pillow winrt-runtime winrt-Windows.UI.Notifications winrt-Windows.Data.Xml.Dom winrt-Windows.Foundation winrt-Windows.Foundation.Collections
 python main.py
 ```
 
 Python 3.10 or newer. Tkinter ships with the standard Windows Python installer.
+The `winrt-*` packages are optional; without them the app sends toasts through
+PowerShell.
 
 ## Build the .exe
 
@@ -337,7 +354,7 @@ powershell -ExecutionPolicy Bypass -File build.ps1
 or manually:
 
 ```bash
-python -m pip install pyinstaller pillow
+python -m pip install pyinstaller pillow winrt-runtime winrt-Windows.UI.Notifications winrt-Windows.Data.Xml.Dom winrt-Windows.Foundation winrt-Windows.Foundation.Collections
 python tools/make_icon.py
 python -m PyInstaller --noconfirm --clean WeatherAlertMonitor.spec
 ```
@@ -363,7 +380,10 @@ Manual desktop checks are in [docs/SMOKE_TEST.md](docs/SMOKE_TEST.md). Automated
 checks run in `.github/workflows/checks.yml`: compile, offline feature checks,
 administrator start checks, delivery checks, the follow-up checks (MeteoAlarm,
 BOM, station data, diagnostics, languages and the release workflow), the
-developer-copy checks and the earlier regression checks.
+developer-copy checks, the alert text catalog checks
+(`tools/check_alert_lang.py`), `tools/check_next.py` (translations, alert text,
+crash recovery, new feeds, Outdoors coverage and native toasts) and the earlier
+regression checks.
 
 ## Where settings are stored
 
@@ -373,9 +393,11 @@ developer-copy checks and the earlier regression checks.
 - `cache\` – weather cache and map tiles
 - `sounds\` – built-in tones and copies of your alert sounds
 - `logs\diagnostics.log` – local log of errors and refresh results (JSON lines, rotated at 200 KB)
+- `logs\crash.log` – full traceback of each error (rotated at 200 KB)
 - `weather_diary.json` – one row per day for the weather diary
 - `notification_log.json` – the latest notification reason for each alert
 - `alert_state.json` – the last check time and active alerts, for sleep and restart catch-up
+- `crash_restarts.json` – times of automatic restarts after a crash (limit 3 per 10 minutes)
 - `cache\air.json` – the last good air quality reading (kept up to 24 hours when a fresh reading is not available)
 
 Use **Settings → About** to export your settings, import them on another PC,
@@ -389,9 +411,16 @@ coordinates, and the app does not upload it.
   the map still works.
 - Official government alerts are used where a free feed exists (US NWS, US SPC,
   Canada ECCC, Germany DWD, MeteoAlarm for 38 European countries, Australia BOM,
-  GDACS). Everywhere else the app derives warnings from the forecast and marks
-  them as **Forecast analysis**. The alerts page says which official service
-  covers the current country.
+  Hong Kong Observatory, INMET for Brazil, GDACS). Everywhere else the app
+  derives warnings from the forecast and marks them as **Forecast analysis**.
+  The alerts page says which official service covers the current country.
+- Hong Kong Observatory warnings cover Hong Kong only and keep the English text
+  of the warningInfo feed. INMET warnings cover Brazil and are matched by the
+  warning polygon around the place; their text stays in Portuguese.
+- Outdoors river gauges and tide stations use NOAA services and cover the United
+  States only. The cyclone tracker uses NOAA NHC and covers the Atlantic and the
+  eastern and central Pacific only. Outside these areas the Outdoors cards show
+  that the card is not available for the place.
 - MeteoAlarm warnings come from the public MeteoAlarm Atom feeds. The app
   downloads the public region file once per country and keeps it for 30 days.
   A warning is shown when its region code contains the place. Area text stays in

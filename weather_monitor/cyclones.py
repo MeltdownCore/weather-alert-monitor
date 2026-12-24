@@ -34,6 +34,19 @@ CLASS_LABELS = {
 }
 
 
+def in_coverage(lat: float, lon: float) -> bool:
+    """Approximate NOAA NHC area: Atlantic, Gulf, Caribbean and Pacific."""
+    try:
+        lat, lon = float(lat), float(lon)
+    except (TypeError, ValueError):
+        return False
+    if not (0.0 <= lat <= 72.0):
+        return False
+    if -180.0 <= lon <= -80.0:
+        return True
+    return -100.0 <= lon <= -15.0
+
+
 def _bearing(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
     p1, p2 = math.radians(lat1), math.radians(lat2)
     dlon = math.radians(lon2 - lon1)
@@ -259,19 +272,24 @@ def fetch_cyclones(lat: float, lon: float) -> dict:
     try:
         lat, lon = float(lat), float(lon)
     except (TypeError, ValueError):
-        return {"available": False, "storms": [], "error": "Bad coordinates", "source": SOURCE}
+        return {"available": False, "covered": False, "storms": [], "error": "Bad coordinates",
+                "source": SOURCE}
+    if not in_coverage(lat, lon):
+        # Outside the NHC area of responsibility: no request and a clear state.
+        return {"available": True, "covered": False, "storms": [], "error": "",
+                "source": SOURCE, "coverage": "NHC Atlantic and eastern/central Pacific"}
     try:
         raw_rows = _raw_storms()
     except Exception as exc:  # noqa: BLE001
-        return {"available": False, "storms": [], "error": str(exc) or exc.__class__.__name__,
-                "source": SOURCE}
+        return {"available": False, "covered": True, "storms": [],
+                "error": str(exc) or exc.__class__.__name__, "source": SOURCE}
     tracks = {}
     for row in raw_rows:
         points = _track_for(row)
         if points:
             tracks[str(row.get("id") or "").lower()] = points
     storms = parse_current_storms({"activeStorms": raw_rows}, lat, lon, tracks=tracks)
-    return {"available": True, "storms": storms, "error": "", "source": SOURCE,
+    return {"available": True, "covered": True, "storms": storms, "error": "", "source": SOURCE,
             "coverage": "NHC Atlantic and eastern/central Pacific"}
 
 

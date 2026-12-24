@@ -5,7 +5,7 @@ import time
 import tkinter as tk
 from tkinter import filedialog
 
-from .. import diary, evidence, i18n, theme, toasts
+from .. import alert_text, diary, evidence, i18n, theme, toasts
 from ..store import load_history, load_notification_log
 from ..utils import fmt_temp, human_time_ago, mix, truncate
 from . import paint
@@ -124,10 +124,11 @@ class EvidenceDialog(tk.Toplevel):
         body.pack(fill="both", expand=True, padx=20, pady=16)
         label(body, i18n.t("evidence.dialog_title"), 14, "bold", theme.TEXT,
               bg=theme.BG).pack(anchor="w")
-        label(body, alert.title, 10, "bold", theme.TEXT_SOFT,
+        view = alert_text.localized(alert)
+        label(body, view.title, 10, "bold", theme.TEXT_SOFT,
               bg=theme.BG).pack(anchor="w", pady=(4, 0))
-        if alert.headline:
-            label(body, alert.headline, 8, fg=theme.MUTED, bg=theme.BG,
+        if view.headline:
+            label(body, view.headline, 8, fg=theme.MUTED, bg=theme.BG,
                   wraplength=500, justify="left").pack(anchor="w", pady=(2, 8))
         label(body, i18n.t("evidence.note"), 8, "bold", theme.MUTED,
               bg=theme.BG).pack(anchor="w")
@@ -220,10 +221,11 @@ class AlertCard(tk.Frame):
         draw_icon(icon, alert.icon, 17, 17, 19, color, 1.8)
         text = tk.Frame(self.top, bg=bg)
         text.pack(side="left", fill="x", expand=True, padx=(10, 0))
-        title = tk.Label(text, text=alert.title, font=theme.font(11, "bold"), fg=theme.TEXT,
+        view = alert_text.localized(alert)
+        title = tk.Label(text, text=view.title, font=theme.font(11, "bold"), fg=theme.TEXT,
                          bg=bg, anchor="w", justify="left")
         title.pack(anchor="w")
-        meta = f"{theme.SEVERITY_LABEL.get(alert.severity, '')} · {alert.source}"
+        meta = f"{theme.SEVERITY_LABEL.get(alert.severity, '')} · {view.source}"
         if alert.onset:
             meta += f" · {alert.onset.replace('T', ' ')[:16]}"
         if alert.extra.get("delayed"):
@@ -254,20 +256,21 @@ class AlertCard(tk.Frame):
 
     def _build_body(self):
         alert = self.alert
+        view = alert_text.localized(alert)
         pad = tk.Frame(self.body, bg=self.bg)
         pad.pack(fill="x", padx=(30, 16), pady=(0, 12))
-        if alert.headline:
-            l = tk.Label(pad, text=alert.headline, font=theme.font(9, "bold"), fg=theme.TEXT_SOFT,
+        if view.headline:
+            l = tk.Label(pad, text=view.headline, font=theme.font(9, "bold"), fg=theme.TEXT_SOFT,
                          bg=self.bg, anchor="w", justify="left", wraplength=760)
             l.pack(anchor="w", pady=(0, 4))
             self.detail_frames.append(l)
-        if alert.description:
-            l = tk.Label(pad, text=alert.description, font=theme.font(9), fg=theme.MUTED,
+        if view.description:
+            l = tk.Label(pad, text=view.description, font=theme.font(9), fg=theme.MUTED,
                          bg=self.bg, anchor="w", justify="left", wraplength=760)
             l.pack(anchor="w", pady=(0, 4))
             self.detail_frames.append(l)
-        if alert.instruction:
-            l = tk.Label(pad, text=i18n.t("alerts.what_to_do") + ": " + alert.instruction,
+        if view.instruction:
+            l = tk.Label(pad, text=i18n.t("alerts.what_to_do") + ": " + view.instruction,
                          font=theme.font(9),
                          fg=theme.TEXT_SOFT, bg=self.bg, anchor="w", justify="left", wraplength=760)
             l.pack(anchor="w", pady=(0, 6))
@@ -585,8 +588,8 @@ class AlertsPage(tk.Frame):
         for row in reversed(rows[-6:]):
             line = tk.Frame(holder.body, bg=holder.fill)
             line.pack(fill="x", pady=1)
-            title = truncate(str(row.get("title") or "Alert"), 58)
-            where = row.get("place") or row.get("source") or ""
+            title = truncate(alert_text.localize(str(row.get("title") or "Alert")), 58)
+            where = alert_text.localize(row.get("place") or row.get("source") or "")
             label(line, f"{title} · {where}" if where else title, 9, fg=theme.TEXT_SOFT,
                   bg=holder.fill).pack(side="left")
             label(line, i18n.t("alerts.missed_badge"), 8, "bold", theme.WARN,
@@ -607,10 +610,10 @@ class AlertsPage(tk.Frame):
             line.pack(fill="x", pady=2)
             left = tk.Frame(line, bg=holder.fill)
             left.pack(side="left", fill="x", expand=True)
-            label(left, truncate(str(row.get("title") or "Alert"), 60), 9, "bold",
+            label(left, truncate(alert_text.localize(str(row.get("title") or "Alert")), 60), 9, "bold",
                   theme.TEXT_SOFT, bg=holder.fill).pack(anchor="w")
             when = human_time_ago(max(0, time.time() - float(row.get("t") or 0)))
-            where = row.get("place") or row.get("source") or ""
+            where = alert_text.localize(row.get("place") or row.get("source") or "")
             extra = ""
             if row.get("delayed"):
                 extra = " · " + i18n.t("alerts.delayed")
@@ -654,7 +657,7 @@ class AlertsPage(tk.Frame):
             reason = str(row.get("reason") or "sent")
             line = tk.Frame(holder.body, bg=holder.fill)
             line.pack(fill="x", pady=1)
-            label(line, truncate(str(row.get("title") or "Alert"), 58), 9,
+            label(line, truncate(alert_text.localize(str(row.get("title") or "Alert")), 58), 9,
                   fg=theme.TEXT_SOFT, bg=holder.fill).pack(side="left")
             when = human_time_ago(max(0, time.time() - float(row.get("t") or 0)))
             color = theme.OK if reason == "sent" else theme.WARN

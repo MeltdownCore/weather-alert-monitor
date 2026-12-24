@@ -10,7 +10,7 @@ import tkinter as tk
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
-from . import (alert_tracking, api, automation, commands, config, cyclones, diagnostics,
+from . import (alert_text, alert_tracking, api, automation, commands, config, cyclones, diagnostics,
                diary, events, i18n, lightning, official, phoneview, river, smoke, snow,
                solar, space, station, stations, theme, tides, toasts, tray, updater, voice)
 from .alerts import (ack_repeat_due, build_alerts, diff_forecast, event_alerts,
@@ -651,7 +651,7 @@ class WeatherApp(tk.Tk):
         for place, result in zip(places, results):
             key = self.settings.place_key(place)
             if result is None:
-                item, error = self._blank_item(), "Could not load this place"
+                item, error = self._blank_item(), i18n.t("dash.err_place")
             else:
                 _key, item, error = result
             if key == active_key:
@@ -887,10 +887,10 @@ class WeatherApp(tk.Tk):
             if self._cache_ok(cached):
                 weather = cached["weather"]
                 offline = True
-                self.error_text = payload.get("error") or "No connection"
+                self.error_text = payload.get("error") or i18n.t("dash.err_connection")
             else:
                 self.status = "error"
-                self.error_text = payload.get("error") or "Could not load weather"
+                self.error_text = payload.get("error") or i18n.t("dash.err_weather")
                 diagnostics.log("refresh_failed", error=self.error_text)
                 if not self._away_since and self.last_check_at:
                     self._away_since = self.last_check_at
@@ -1118,7 +1118,7 @@ class WeatherApp(tk.Tk):
         current = {
             "temp": fmt_temp(cur.get("temp"), unit, with_unit=True),
             "feels": fmt_temp(cur.get("feels"), unit, with_unit=True),
-            "condition": theme.condition_text(cur.get("code") or 0) if cur else "",
+            "condition": theme.condition_label(cur.get("code") or 0) if cur else "",
             "humidity": cur.get("humidity"),
             "wind": (fmt_speed(cur.get("wind"), wind_unit) + " " + speed_unit_label(wind_unit)
                      if cur.get("wind") is not None else ""),
@@ -1127,9 +1127,12 @@ class WeatherApp(tk.Tk):
             "updated": updated,
             "snow": snow.brief_text(self.weather),
         }
-        rows = [{"title": a.title, "severity": a.severity, "source": a.source,
-                 "headline": a.headline, "place": a.place or "", "category": a.category}
-                for a in self.alerts]
+        rows = []
+        for a in self.alerts:
+            view = alert_text.localized(a)
+            rows.append({"title": view.title, "severity": a.severity, "source": view.source,
+                         "headline": view.headline, "place": a.place or "",
+                         "category": a.category})
         places = []
         active_key = self.settings.place_key(place)
         for item_place in self.settings.watch_places():
@@ -1141,7 +1144,7 @@ class WeatherApp(tk.Tk):
             places.append({
                 "name": item_place.get("name") or "Place",
                 "temp": fmt_temp(pcur.get("temp"), unit, with_unit=True),
-                "condition": theme.condition_text(pcur.get("code") or 0) if pcur else "",
+                "condition": theme.condition_label(pcur.get("code") or 0) if pcur else "",
                 "alerts": count, "active": key == active_key,
             })
         space_data = self.space or {}
@@ -1420,9 +1423,14 @@ class WeatherApp(tk.Tk):
             self._broadcast()
         if auto:
             try:
-                toasts.show_toast("Travel mode ended",
-                                  f"Back to {self.settings.place.get('name') or 'your home place'}."
-                                  + (f" The trip to {name} is over." if name else ""))
+                place_name = str(self.settings.place.get("name") or "").strip()
+                parts = []
+                if place_name:
+                    parts.append(i18n.t("travel.ended_back", place=place_name))
+                if name:
+                    parts.append(i18n.t("travel.ended_trip", name=name))
+                if parts:
+                    toasts.show_toast(i18n.t("travel.ended_title"), " ".join(parts))
             except Exception:
                 pass
 
@@ -1449,6 +1457,7 @@ class WeatherApp(tk.Tk):
         return truncate(lines[-1], 140) if lines else ""
 
     def _toast_payload(self, alerts, delayed=False):
+        alerts = [alert_text.localized(alert) for alert in alerts]
         top = alerts[0]
         if len(alerts) == 1:
             title = (f"{top.title} — {theme.SEVERITY_LABEL.get(top.severity, '')}"
@@ -1978,7 +1987,7 @@ class WeatherApp(tk.Tk):
         rule = self.settings.get("voice", {}) or {}
         if not rule.get("enabled") or not alerts:
             return
-        top = alerts[0]
+        top = alert_text.localized(alerts[0])
         if rule.get("extreme_only") and top.rank < 2:
             return
         text = f"{top.title}. {top.headline or top.description}".strip()
@@ -2041,7 +2050,8 @@ class WeatherApp(tk.Tk):
         self._clear_pending_toasts()
         self._log_notification_decisions(set())
         try:
-            toasts.show_toast("Alerts snoozed", f"No alert sounds or toasts for {seconds // 60} minutes.")
+            toasts.show_toast(i18n.t("snooze.title"),
+                              i18n.t("snooze.body", minutes=seconds // 60))
         except Exception:
             pass
 
@@ -2074,13 +2084,13 @@ class WeatherApp(tk.Tk):
         lo = (daily.get("tmin") or [None])[0]
         rain = (daily.get("prob_max") or [0])[0]
         unit = self.settings.temp_unit()
-        body = (f"High {fmt_temp(hi, unit)}°, low {fmt_temp(lo, unit)}° · "
-                f"rain {rain:.0f}% · {len(self.alerts)} alerts")
+        body = i18n.t("briefing.body", high=fmt_temp(hi, unit), low=fmt_temp(lo, unit),
+                      rain=f"{rain:.0f}", count=len(self.alerts))
         snow_note = snow.brief_text(self.weather)
         if snow_note:
             body += f" · {snow_note}"
         try:
-            toasts.show_toast("Daily weather briefing", body,
+            toasts.show_toast(i18n.t("briefing.title"), body,
                               link=self.alerts[0].link if self.alerts else config.GITHUB_URL or
                               "https://open-meteo.com")
         except Exception:
@@ -2089,7 +2099,7 @@ class WeatherApp(tk.Tk):
         if rule_voice.get("enabled") and not rule_voice.get("extreme_only"):
             threading.Thread(
                 target=voice.speak,
-                args=(f"Daily weather briefing. {body}", int(rule_voice.get("rate") or 0),
+                args=(i18n.t("briefing.speak", body=body), int(rule_voice.get("rate") or 0),
                       str(rule_voice.get("name") or "")),
                 daemon=True).start()
 
@@ -2138,8 +2148,8 @@ class WeatherApp(tk.Tk):
             return
         release = result.get("release") or {}
         try:
-            toasts.show_toast("Update available",
-                              f"Version {result.get('version')} is ready. Open the release page.",
+            toasts.show_toast(i18n.t("update.toast_title"),
+                              i18n.t("update.toast_body", version=result.get("version")),
                               link=release.get("url") or config.GITHUB_URL)
         except Exception:
             pass

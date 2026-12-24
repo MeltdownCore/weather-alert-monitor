@@ -9,6 +9,8 @@ The app sends every raw warning through ``alerts.build_alerts``.
   DE : Deutscher Wetterdienst (DWD) WFS warnings, free, no key, public domain
   EU : MeteoAlarm Atom feeds for 38 European countries (Germany uses DWD)
   AU : Bureau of Meteorology state warning RSS feeds
+  HK : Hong Kong Observatory Open Data warningInfo JSON feed
+  BR : INMET (Brazil) active warning feed with warning polygons
 
 To add a country, add an entry to ``FEEDS`` and a fetch function. Check the
 feed's terms and attribution first. Do not add a feed that needs an API key.
@@ -95,6 +97,10 @@ FEEDS = (
      "countries": METEOALARM_COUNTRIES, "fetch": "meteoalarm"},
     {"id": "bom", "name": "Bureau of Meteorology (Australia)", "countries": ("AU",),
      "fetch": "bom"},
+    {"id": "hko", "name": "Hong Kong Observatory", "countries": ("HK",),
+     "fetch": "hko"},
+    {"id": "inmet", "name": "INMET (Brazil)", "countries": ("BR",),
+     "fetch": "inmet"},
 )
 def _country(place: dict) -> str:
     return str((place or {}).get("country_code") or "").upper()
@@ -122,6 +128,10 @@ def _feed_error(place: dict) -> str:
         state = _bom_state(place)
         if state and (_BOM_CACHE.get(state) or {}).get("error"):
             return "Bureau of Meteorology feed is not reachable"
+    if cc == "HK" and _HKO_CACHE.get("error"):
+        return "Hong Kong Observatory feed is not reachable"
+    if cc == "BR" and _INMET_CACHE.get("error"):
+        return "INMET feed is not reachable"
     return ""
 
 def _in_germany_like(place: dict) -> bool:
@@ -277,6 +287,10 @@ def fetch_for_place(place: dict) -> list[dict]:
             out.extend(fetch_meteoalarm(place))
         elif feed["id"] == "bom":
             out.extend(fetch_bom(place))
+        elif feed["id"] == "hko":
+            out.extend(fetch_hko(place))
+        elif feed["id"] == "inmet":
+            out.extend(fetch_inmet(place))
     return out
 
 
@@ -660,5 +674,227 @@ def fetch_bom(place: dict) -> list[dict]:
             "ends": "",
             "link": entry["link"],
             "sender": "Bureau of Meteorology",
+        })
+    return out
+
+
+# ------------------------------------------------------------------ Hong Kong
+# Hong Kong Observatory Open Data API. No key, free for any use with credit
+# to the Government of the Hong Kong SAR (DATA.GOV.HK terms).
+HKO_URL = ("https://data.weather.gov.hk/weatherAPI/opendata/weather.php"
+           "?dataType=warningInfo&lang=en")
+HKO_PAGE_URL = "https://data.gov.hk/en-data/dataset/hk-hko-rss-weather-warning-information"
+_HKO_TTL = 240.0
+_HKO_CACHE: dict = {"time": 0.0, "details": [], "error": ""}
+_HKO_LOCK = threading.Lock()
+
+_HKO_NAMES = {
+    "WTS": ("Thunderstorm Warning", "thunderstorm", "moderate"),
+    "WHOT": ("Hot Weather Warning", "heat", "moderate"),
+    "WCOLD": ("Cold Weather Warning", "cold", "moderate"),
+    "WMSGNL": ("Strong Monsoon Signal", "wind", "moderate"),
+    "WL": ("Landslip Warning", "flood", "moderate"),
+    "WFNTSA": ("Flooding in the northern New Territories", "flood", "moderate"),
+    "WTMW": ("Tsunami Warning", "tsunami", "extreme"),
+    "WFROST": ("Frost Warning", "cold", "moderate"),
+}
+_HKO_RAIN = {
+    "WRAINA": ("Amber Rainstorm Warning", "moderate"),
+    "WRAINR": ("Red Rainstorm Warning", "severe"),
+    "WRAINB": ("Black Rainstorm Warning", "extreme"),
+}
+_HKO_FIRE = {
+    "WFIREY": ("Yellow Fire Danger Warning", "moderate"),
+    "WFIRER": ("Red Fire Danger Warning", "severe"),
+}
+
+
+def _hko_warning(code: str, subtype: str) -> tuple[str, str, str]:
+    """Return (event name, category, severity) for a HKO warning code."""
+    code = (code or "").upper()
+    subtype = (subtype or "").upper()
+    if code == "WRAIN":
+        name, severity = _HKO_RAIN.get(subtype, ("Rainstorm Warning", "moderate"))
+        return name, "rain", severity
+    if code == "WFIRE":
+        name, severity = _HKO_FIRE.get(subtype, ("Fire Danger Warning", "moderate"))
+        return name, "fire", severity
+    if code == "WTCSGNL":
+        if subtype.startswith("TC8"):
+            direction = subtype[3:]
+            name = "Tropical Cyclone Warning Signal No. 8" + (f" {direction}" if direction else "")
+            return name, "hurricane", "severe"
+        if subtype in ("TC9", "TC10"):
+            return f"Tropical Cyclone Warning Signal No. {subtype[2:]}", "hurricane", "extreme"
+        if subtype in ("TC1", "TC3"):
+            return f"Tropical Cyclone Warning Signal No. {subtype[2:]}", "hurricane", "moderate"
+        return "Tropical Cyclone Warning Signal", "hurricane", "moderate"
+    if code in _HKO_NAMES:
+        return _HKO_NAMES[code]
+    return code or "Weather warning", "other", "moderate"
+
+
+def _hko_details() -> list[dict]:
+    now = time.time()
+    with _HKO_LOCK:
+        cached = _HKO_CACHE.get("details") or []
+        if _HKO_CACHE.get("time") and now - float(_HKO_CACHE.get("time") or 0) < _HKO_TTL:
+            return cached
+    try:
+        data = api.get_json(HKO_URL, timeout=15, retries=0)
+        details = data.get("details") if isinstance(data, dict) else []
+        if not isinstance(details, list):
+            details = []
+    except Exception:
+        with _HKO_LOCK:
+            _HKO_CACHE["error"] = "unreachable"
+        return cached
+    with _HKO_LOCK:
+        _HKO_CACHE.update({"time": time.time(), "details": details, "error": ""})
+    return details
+
+
+def fetch_hko(place: dict) -> list[dict]:
+    """Active Hong Kong Observatory warnings. The feed covers Hong Kong."""
+    if _country(place) != "HK":
+        return []
+    out: list[dict] = []
+    for item in _hko_details():
+        if not isinstance(item, dict):
+            continue
+        code = str(item.get("warningStatementCode") or "").strip().upper()
+        subtype = str(item.get("subtype") or code).strip().upper()
+        contents = [str(part).strip() for part in (item.get("contents") or []) if str(part).strip()]
+        if not code and not contents:
+            continue
+        name, category, severity = _hko_warning(code, subtype)
+        stamp = str(item.get("updateTime") or "")
+        out.append({
+            "feed": "hko",
+            "id": f"hko-{code}-{subtype}-{stamp}",
+            "event": name,
+            "category": category,
+            "severity": severity,
+            "headline": contents[0][:200] if contents else name,
+            "description": " ".join(contents)[:1200] or name,
+            "instruction": "",
+            "area": "Hong Kong",
+            "onset": stamp,
+            "ends": "",
+            "link": HKO_PAGE_URL,
+            "sender": "Hong Kong Observatory",
+        })
+    return out
+
+
+# ------------------------------------------------------------------ Brazil
+# INMET active warning feed used by the INMET forecast portal. No key. The
+# feed is one JSON document for the whole country with warning polygons.
+INMET_URL = "https://apiprevmet3.inmet.gov.br/avisos/ativos"
+INMET_PAGE_URL = "https://portal.inmet.gov.br/avisos"
+_INMET_TTL = 300.0
+_INMET_CACHE: dict = {"time": 0.0, "rows": [], "error": ""}
+_INMET_LOCK = threading.Lock()
+_INMET_CATEGORIES = (
+    ("chuva", "rain"), ("tempestade", "thunderstorm"), ("granizo", "thunderstorm"),
+    ("vendaval", "wind"), ("calor", "heat"), ("frio", "cold"), ("geada", "cold"),
+    ("deslizamento", "flood"), ("alagamento", "flood"), ("incendio", "fire"),
+)
+
+
+def _inmet_category(text: str) -> str:
+    low = _plain(text)
+    for word, category in _INMET_CATEGORIES:
+        if _plain(word) in low:
+            return category
+    return "other"
+
+
+def _inmet_severity(value: str) -> str:
+    low = _plain(value)
+    if "grande perigo" in low:
+        return "extreme"
+    if low.startswith("perigo") and "potencial" not in low:
+        return "severe"
+    return "moderate"
+
+
+def _inmet_stamp(date_text, time_text) -> str:
+    day = str(date_text or "")[:10]
+    clock = str(time_text or "")[:5]
+    if day and clock:
+        return f"{day}T{clock}"
+    return day
+
+
+def _inmet_rows() -> list[dict]:
+    now = time.time()
+    with _INMET_LOCK:
+        cached = _INMET_CACHE.get("rows") or []
+        if _INMET_CACHE.get("time") and now - float(_INMET_CACHE.get("time") or 0) < _INMET_TTL:
+            return cached
+    try:
+        data = api.get_json(INMET_URL, timeout=25, retries=0)
+        rows: list[dict] = []
+        if isinstance(data, dict):
+            for key in ("hoje", "futuro"):
+                rows.extend(row for row in (data.get(key) or []) if isinstance(row, dict))
+    except Exception:
+        with _INMET_LOCK:
+            _INMET_CACHE["error"] = "unreachable"
+        return cached
+    with _INMET_LOCK:
+        _INMET_CACHE.update({"time": time.time(), "rows": rows, "error": ""})
+    return rows
+
+
+def fetch_inmet(place: dict) -> list[dict]:
+    """Active INMET warnings whose polygon contains the place (Brazil)."""
+    if _country(place) != "BR":
+        return []
+    try:
+        lat, lon = float(place["lat"]), float(place["lon"])
+    except (KeyError, TypeError, ValueError):
+        return []
+    out: list[dict] = []
+    seen: set[str] = set()
+    for row in _inmet_rows():
+        if row.get("encerrado"):
+            continue
+        geometry = row.get("poligono")
+        if isinstance(geometry, str):
+            try:
+                geometry = json.loads(geometry)
+            except ValueError:
+                geometry = None
+        if not point_in_geometry(lat, lon, geometry):
+            continue
+        description = str(row.get("descricao") or "Aviso meteorológico").strip()
+        risks = [str(v).strip() for v in (row.get("riscos") or []) if str(v).strip()]
+        instructions = [str(v).strip() for v in (row.get("instrucoes") or []) if str(v).strip()]
+        source_id = str(row.get("codigo") or "").strip()
+        if not source_id:
+            source_id = f"{row.get('id_aviso') or row.get('id') or description}-{row.get('id_sequencia') or 1}"
+        alert_id = f"inmet-{source_id}"
+        if alert_id in seen:
+            continue
+        seen.add(alert_id)
+        severity = _inmet_severity(str(row.get("severidade") or ""))
+        category = _inmet_category(description + " " + " ".join(risks))
+        zones = str(row.get("estados") or row.get("regioes") or "").strip()
+        out.append({
+            "feed": "inmet",
+            "id": alert_id,
+            "event": description,
+            "category": category,
+            "severity": severity,
+            "headline": risks[0][:200] if risks else description,
+            "description": " ".join(risks)[:1200] or description,
+            "instruction": " ".join(instructions)[:1200],
+            "area": zones[:140] or "Brasil",
+            "onset": _inmet_stamp(row.get("data_inicio"), row.get("hora_inicio")),
+            "ends": _inmet_stamp(row.get("data_fim"), row.get("hora_fim")),
+            "link": INMET_PAGE_URL,
+            "sender": "INMET",
         })
     return out

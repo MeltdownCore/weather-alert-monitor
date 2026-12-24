@@ -227,16 +227,17 @@ def has_snow(report_data: dict | None) -> bool:
 
 def brief_text(weather: dict | None) -> str:
     """Short one-line snow summary for briefings and phone view."""
+    from . import i18n
     data = report(weather)
     parts = []
     if data["next_24h_cm"] >= 0.1:
-        parts.append(f"Snow next 24 h: {data['next_24h_cm']:.1f} cm")
+        parts.append(i18n.t("snow.brief_24h", cm=f"{data['next_24h_cm']:.1f}"))
     elif data["next_48h_cm"] >= 0.1:
-        parts.append(f"Snow next 48 h: {data['next_48h_cm']:.1f} cm")
+        parts.append(i18n.t("snow.brief_48h", cm=f"{data['next_48h_cm']:.1f}"))
     if isinstance(data.get("depth_now_cm"), (int, float)) and data["depth_now_cm"] >= 1:
-        parts.append(f"snow depth {data['depth_now_cm']:.0f} cm")
+        parts.append(i18n.t("snow.brief_depth", cm=f"{data['depth_now_cm']:.0f}"))
     if data["risk"] not in ("none", "low"):
-        parts.append(f"winter risk {data['risk']}")
+        parts.append(i18n.t("snow.brief_risk", risk=data["risk"]))
     if data["black_ice_risk"] in ("moderate", "high"):
-        parts.append(f"black ice {data['black_ice_risk']}")
+        parts.append(i18n.t("snow.brief_ice", risk=data["black_ice_risk"]))
     return " · ".join(parts)

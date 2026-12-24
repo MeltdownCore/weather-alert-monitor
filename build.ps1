@@ -3,7 +3,7 @@ $ErrorActionPreference = "Stop"
 Set-Location $PSScriptRoot
 
 Write-Host "Installing build tools..."
-python -m pip install --quiet --upgrade pyinstaller pillow
+python -m pip install --quiet --upgrade pyinstaller pillow winrt-runtime winrt-Windows.UI.Notifications winrt-Windows.Data.Xml.Dom winrt-Windows.Foundation winrt-Windows.Foundation.Collections
 
 Write-Host "Generating icon..."
 python tools/make_icon.py

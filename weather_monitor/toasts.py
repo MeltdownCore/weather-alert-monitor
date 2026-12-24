@@ -1,7 +1,9 @@
 """Windows notifications.
 
-Uses the built-in Windows toast system through PowerShell (no third-party
-package) and falls back to a taskbar flash when toasts are disabled by policy.
+Uses the Windows toast system directly through the small winrt package. When
+winrt is not available or rejects the app id, the same toast XML goes through
+the built-in Windows PowerShell toast API as a fallback. The app falls back to
+a taskbar flash when toasts are disabled by policy.
 
 The app registers its own AppUserModelID (AUMID) in HKEY_CURRENT_USER so the
 notification header shows "Weather Alert Monitor" instead of "Windows PowerShell".
@@ -15,18 +17,14 @@ import sys
 import urllib.parse
 from pathlib import Path
 
+from . import i18n
+
 AUMID = "WeatherAlertMonitor.Desktop"
 DISPLAY_NAME = "Weather Alert Monitor"
 _PS_FALLBACK_ID = r"{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\WindowsPowerShell\v1.0\powershell.exe"
 _CREATE_NO_WINDOW = 0x08000000
 
-_SCRIPT = r"""
-$ErrorActionPreference = 'Stop'
-try {
-  [Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime] | Out-Null
-  [Windows.Data.Xml.Dom.XmlDocument, Windows.Data.Xml.Dom.XmlDocument, ContentType = WindowsRuntime] | Out-Null
-  $template = @'
-<toast activationType="protocol" launch="@LINK@" duration="@DURATION@">
+_TOAST_XML = r"""<toast activationType="protocol" launch="@LINK@" duration="@DURATION@">
   <visual>
     <binding template="ToastGeneric">
       <text>@TITLE@</text>
@@ -36,10 +34,17 @@ try {
   </visual>
   @ACTIONS@
   <audio silent="true" />
-</toast>
-'@
+</toast>"""
+
+_SCRIPT = r"""
+$ErrorActionPreference = 'Stop'
+try {
+  [Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime] | Out-Null
+  [Windows.Data.Xml.Dom.XmlDocument, Windows.Data.Xml.Dom.XmlDocument, ContentType = WindowsRuntime] | Out-Null
   $xml = New-Object Windows.Data.Xml.Dom.XmlDocument
-  $xml.LoadXml($template)
+  $xml.LoadXml(@'
+@XML@
+'@)
   $toast = New-Object Windows.UI.Notifications.ToastNotification $xml
   $notifier = [Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier('@APPID@')
   $notifier.Show($toast)
@@ -136,29 +141,91 @@ def toast_supported() -> bool:
 
 _ACTIONS = r"""
   <actions>
-    <action content="Open alerts" arguments="wam://alerts" activationType="protocol" />
-    <action content="Open radar" arguments="wam://radar" activationType="protocol" />
-    <action content="Snooze 1 hour" arguments="wam://snooze" activationType="protocol" />
+    <action content="{open_alerts}" arguments="wam://alerts" activationType="protocol" />
+    <action content="{open_radar}" arguments="wam://radar" activationType="protocol" />
+    <action content="{snooze}" arguments="wam://snooze" activationType="protocol" />
   </actions>"""
+
+_WINRT = None
 
 
 def _actions_xml(ack_link: str = "") -> str:
+    base = _ACTIONS.format(
+        open_alerts=_ps_escape(i18n.t("toast.open_alerts")),
+        open_radar=_ps_escape(i18n.t("toast.open_radar")),
+        snooze=_ps_escape(i18n.t("toast.snooze")),
+    )
     if not ack_link:
-        return _ACTIONS
-    extra = ('\n    <action content="Acknowledge" arguments="'
-             + _ps_escape(ack_link) + '" activationType="protocol" />')
-    return _ACTIONS.replace("<actions>", "<actions>" + extra, 1)
+        return base
+    extra = ('\n    <action content="' + _ps_escape(i18n.t("alerts.acknowledge"))
+             + '" arguments="' + _ps_escape(ack_link)
+             + '" activationType="protocol" />')
+    return base.replace("<actions>", "<actions>" + extra, 1)
+
+
+def _toast_xml(title: str, body: str, link: str, duration: str,
+               actions: bool = False, ack_link: str = "") -> str:
+    """Build the toast XML used by both the native and the PowerShell path."""
+    return (_TOAST_XML
+            .replace("@TITLE@", _ps_escape(title))
+            .replace("@BODY@", _ps_escape(body))
+            .replace("@LINK@", _ps_escape(link or "wam://alerts"))
+            .replace("@DURATION@", duration if duration in ("short", "long") else "long")
+            .replace("@ATTRIBUTION@", _ps_escape(DISPLAY_NAME))
+            .replace("@ACTIONS@", _actions_xml(ack_link) if actions else ""))
+
+
+def _winrt_modules():
+    """Import the winrt toast classes once. None when they are not available."""
+    global _WINRT
+    if _WINRT is not None:
+        return _WINRT or None
+    try:
+        from winrt.windows.data.xml.dom import XmlDocument
+        from winrt.windows.ui.notifications import ToastNotification, ToastNotificationManager
+        _WINRT = (XmlDocument, ToastNotification, ToastNotificationManager)
+    except Exception:
+        _WINRT = False
+    return _WINRT or None
+
+
+def _show_native(app_id: str, xml: str, suppress_popup: bool = False) -> tuple[bool, str]:
+    """Send the toast without starting PowerShell. Never raises."""
+    if os.name != "nt":
+        return False, "not windows"
+    modules = _winrt_modules()
+    if modules is None:
+        return False, "winrt not available"
+    XmlDocument, ToastNotification, ToastNotificationManager = modules
+    try:
+        document = XmlDocument()
+        document.load_xml(xml)
+        toast = ToastNotification(document)
+        if suppress_popup:
+            try:
+                toast.suppress_popup = True
+            except Exception:
+                pass
+        notifier = ToastNotificationManager.create_toast_notifier(app_id)
+        try:
+            if int(notifier.setting) != 0:
+                return False, "Windows notifications are off for this app"
+        except Exception:
+            pass
+        notifier.show(toast)
+        return True, "WAM-TOAST-OK native"
+    except Exception as exc:
+        return False, f"native: {exc}"
 
 
 def _show(app_id: str, title: str, body: str, link: str, duration: str,
           actions: bool = False, ack_link: str = "") -> tuple[bool, str]:
+    xml = _toast_xml(title, body, link, duration, actions, ack_link)
+    ok, out = _show_native(app_id, xml)
+    if ok:
+        return True, out
     script = (_SCRIPT
-              .replace("@TITLE@", _ps_escape(title))
-              .replace("@BODY@", _ps_escape(body))
-              .replace("@LINK@", _ps_escape(link))
-              .replace("@DURATION@", duration)
-              .replace("@ATTRIBUTION@", _ps_escape(DISPLAY_NAME))
-              .replace("@ACTIONS@", _actions_xml(ack_link) if actions else "")
+              .replace("@XML@", xml)
               .replace("@APPID@", app_id.replace("'", "''")))
     return _run_powershell(script)
 
@@ -217,8 +284,8 @@ def show_toast_verbose(title: str, body: str, link: str = "",
 
 def show_test_toast() -> bool:
     return show_toast(
-        "Test notification",
-        "Weather Alert Monitor can show Windows alerts. The name above is the app.",
+        i18n.t("toast.test_title"),
+        i18n.t("toast.test_body"),
         severity="moderate",
     )
 
