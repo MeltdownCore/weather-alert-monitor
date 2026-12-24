@@ -757,6 +757,14 @@ for icon_kind in ("storm", "hail"):
 from weather_monitor.mini import MiniWindow  # noqa: E402
 
 theme_mod.apply("paper")
+check("mini art uses the light palette on the Paper card", MiniWindow._light_card())
+theme_mod.apply("graphite")
+check("mini art uses the dark palette on the Graphite card", not MiniWindow._light_card())
+theme_mod.apply("custom", {"bg": "#0A0C10", "card": "#F4F1E8", "accent": "#4DA3FF",
+                            "accent2": "#8B7CFF", "text": "#121722", "muted": "#5C6679"})
+check("mini art follows a light card on a custom dark window",
+      MiniWindow._light_card() and not theme_mod.IS_LIGHT)
+theme_mod.apply("paper")
 for status_label, status_color in (("ok", theme_mod.OK),
                                    ("moderate", theme_mod.SEVERITY_COLOR["moderate"]),
                                    ("severe", theme_mod.SEVERITY_COLOR["severe"])):

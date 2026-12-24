@@ -86,7 +86,7 @@ def finish():
 
 
 def scenario_main():
-    check("version is 1.5.3", config.VERSION == "1.5.3", config.VERSION)
+    check("version is 1.5.4", config.VERSION == "1.5.4", config.VERSION)
     for code in ("en", "es", "de", "fr"):
         i18n.set_language(code)
         missing = [key for key in ("close.title", "close.body", "close.note",
@@ -141,6 +141,17 @@ def scenario_main():
               app.mini is not None and (app.mini.W, app.mini.H) == (360, 212)
               and bool(app.mini.canvas.find_withtag("mini_art")),
               None if app.mini is None else len(app.mini.canvas.find_all()))
+        if app.mini is not None:
+            canvas = app.mini.canvas
+            art_colors = set()
+            for item in canvas.find_all():
+                item_type = canvas.type(item)
+                if item_type in ("oval", "rectangle", "polygon", "arc", "line", "text"):
+                    art_colors.add(canvas.itemcget(item, "fill"))
+                if item_type in ("oval", "rectangle", "polygon", "arc"):
+                    art_colors.add(canvas.itemcget(item, "outline"))
+            check("mini window has no blue art background",
+                  not ({"#14325A", "#27496F"} & art_colors))
         check("mini alert strip and alert count are click targets",
               app.mini is not None and app.mini._in_alerts_area(100, 190)
               and app.mini._in_alerts_area(270, 22) and not app.mini._in_alerts_area(100, 100))

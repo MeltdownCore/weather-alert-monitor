@@ -62,7 +62,7 @@ def _precip_band(w, h, scale):
     return max(6.0, left + 8 * scale), min(w - 6.0, right - 8 * scale), top, bottom
 
 
-def _draw_precipitation(c, x0, y0, w, h, kind, scale, state, t, dt, tags):
+def _draw_precipitation(c, x0, y0, w, h, kind, scale, state, t, dt, tags, light=False):
     """Draw rain, hail or snow under the cloud base. Call this before the clouds.
 
     The cloud is painted over the top of this band, so drops, stones and flakes
@@ -71,6 +71,10 @@ def _draw_precipitation(c, x0, y0, w, h, kind, scale, state, t, dt, tags):
     left, right, top, bottom = _precip_band(w, h, scale)
     snow = kind == "snow"
     hail = kind == "hail"
+    rain_color = "#3B87D1" if light else "#6FB6F2"
+    snow_color = "#7FA6D4" if light else "#EAF2FF"
+    stone_fill = "#D8EAF9" if light else "#F2F9FF"
+    stone_edge = "#5D8FBF" if light else "#9CC9EE"
     for p in state.particles:
         if snow:
             p["y"] += (34 * p["s"] + 10) * dt
@@ -88,13 +92,13 @@ def _draw_precipitation(c, x0, y0, w, h, kind, scale, state, t, dt, tags):
         if snow:
             r = 1.4 * p["s"] + 0.6
             c.create_oval(x - r, y - r, x + r, y + r,
-                          fill="#EAF2FF", outline="", tags=tags)
+                          fill=snow_color, outline="", tags=tags)
         elif hail and p.get("h"):
             r = 1.5 + 1.3 * p["s"]
             c.create_oval(x - r, y - r, x + r, y + r,
-                          fill="#F2F9FF", outline="#9CC9EE", tags=tags)
+                          fill=stone_fill, outline=stone_edge, tags=tags)
         else:
-            c.create_line(x, y, x - 3, y + 9 * p["s"], fill="#6FB6F2",
+            c.create_line(x, y, x - 3, y + 9 * p["s"], fill=rain_color,
                           width=max(1, int(p["s"])), tags=tags)
 
 
@@ -138,8 +142,12 @@ def _draw_lightning(c, x0, y0, w, h, scale, state, dt, cx, cy, tags):
 
 
 def draw_scene(c, x0, y0, w, h, kind, is_day, state: SceneState, dt=0.04,
-               tags="scene", moon_bg="#143254"):
-    """Paint an animated weather illustration inside a box."""
+               tags="scene", moon_bg="#143254", light=False):
+    """Paint an animated weather illustration inside a box.
+
+    Set light=True when drawing straight on a light card, so clouds, snow and
+    the moon keep enough contrast against the background.
+    """
     if w < 30 or h < 30:
         return
     dt = clamp(float(dt or 0.0), 0.0, 0.09)
@@ -154,38 +162,46 @@ def draw_scene(c, x0, y0, w, h, kind, is_day, state: SceneState, dt=0.04,
         if is_day:
             sx, sy = cx + 12 * scale, cy - 22 * scale
             sun = 1.0 + 0.045 * math.sin(t * 1.7)
+            ray = "#D99512" if light else "#F6C453"
+            outer_sun = "#F0B429" if light else "#F9D67A"
+            inner_sun = "#FFD36A" if light else "#FFDD93"
             for i in range(8):
                 a = t * 0.35 + i * math.pi / 4
                 inner = 36 * scale * sun
                 outer = 49 * scale * sun
                 c.create_line(sx + math.cos(a) * inner, sy + math.sin(a) * inner,
                               sx + math.cos(a) * outer, sy + math.sin(a) * outer,
-                              fill="#F6C453", width=2, capstyle="round", tags=tags)
+                              fill=ray, width=2, capstyle="round", tags=tags)
             c.create_oval(sx - 30 * scale * sun, sy - 30 * scale * sun,
                           sx + 30 * scale * sun, sy + 30 * scale * sun,
-                          fill="#F9D67A", outline="", tags=tags)
+                          fill=outer_sun, outline="", tags=tags)
             c.create_oval(sx - 22 * scale * sun, sy - 22 * scale * sun,
                           sx + 22 * scale * sun, sy + 22 * scale * sun,
-                          fill="#FFDD93", outline="", tags=tags)
+                          fill=inner_sun, outline="", tags=tags)
         else:
             mx, my = cx + 14 * scale, cy - 22 * scale + math.sin(t * 0.7) * 1.6 * scale
             c.create_oval(mx - 26 * scale, my - 26 * scale, mx + 26 * scale, my + 26 * scale,
-                          fill="#E8EEF9", outline="", tags=tags)
+                          fill="#8497B8" if light else "#E8EEF9", outline="", tags=tags)
             c.create_oval(mx - 26 * scale + 14 * scale, my - 32 * scale, mx + 26 * scale + 14 * scale,
                           my + 20 * scale, fill=moon_bg, outline="", tags=tags)
+            star_low, star_high = ("#3F5378", "#8FA3C4") if light else ("#5A6C8C", "#FFFFFF")
             for i, (dx, dy) in enumerate(((-38, 14), (26, 30), (-14, -38))):
                 tw = 0.5 + 0.5 * math.sin(t * 2 + i)
                 r = (1.4 + tw) * scale
                 c.create_oval(mx + dx * scale - r, my + dy * scale - r, mx + dx * scale + r,
-                              my + dy * scale + r, fill=mix("#5A6C8C", "#FFFFFF", tw),
+                              my + dy * scale + r, fill=mix(star_low, star_high, tw),
                               outline="", tags=tags)
 
-    cloud = "#D7E1F2" if is_day else "#8FA2C4"
-    cloud2 = "#AFC0DA" if is_day else "#71839F"
+    if light:
+        cloud = "#9FB6D3" if is_day else "#7C8FAB"
+        cloud2 = "#829BBE" if is_day else "#64758F"
+    else:
+        cloud = "#D7E1F2" if is_day else "#8FA2C4"
+        cloud2 = "#AFC0DA" if is_day else "#71839F"
 
     # Weather under the cloud: rain, hail, snow and lightning go behind the clouds.
     if kind in ("rain", "showers", "storm", "hail", "snow"):
-        _draw_precipitation(c, x0, y0, w, h, kind, scale, state, t, dt, tags)
+        _draw_precipitation(c, x0, y0, w, h, kind, scale, state, t, dt, tags, light=light)
     if kind in ("storm", "hail"):
         _draw_lightning(c, x0, y0, w, h, scale, state, dt, cx, cy, tags)
 
@@ -201,8 +217,10 @@ def draw_scene(c, x0, y0, w, h, kind, is_day, state: SceneState, dt=0.04,
                 length = w * 0.34 * (0.72 + 0.28 * math.sin(i + 1.3))
                 fade = math.sin(phase * math.pi)
                 if fade > 0.04:
+                    fog_color = "#5F7089" if light else "#C7D3E6"
+                    fog_mix = (0.55 if light else 0.45) * fade
                     c.create_line(bx, by, bx + length, by,
-                                  fill=mix(moon_bg, "#C7D3E6", 0.45 * fade),
+                                  fill=mix(moon_bg, fog_color, fog_mix),
                                   width=2, capstyle="round", tags=tags)
         else:
             # Each cloud layer drifts at its own speed and bobs gently.
@@ -222,7 +240,7 @@ def draw_scene(c, x0, y0, w, h, kind, is_day, state: SceneState, dt=0.04,
                     fade = math.sin(phase * math.pi)
                     if fade > 0.05:
                         c.create_line(wx, wy, wx + length, wy,
-                                      fill=mix(moon_bg, cloud2, 0.32 * fade),
+                                      fill=mix(moon_bg, cloud2, (0.48 if light else 0.32) * fade),
                                       width=2, capstyle="round", tags=tags)
             if kind == "cloud":
                 far = math.sin(t * 0.5 + 1.0) * 16 * scale

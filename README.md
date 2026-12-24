@@ -19,7 +19,9 @@ No account. No API key. No payment. No tracking.
 
 ## What is new
 
-**1.5.3:** lightning now starts behind the cloud and ends below the cloud base, and thunderstorm with hail weather shows rain, ice stones and lightning under the cloud; and the mini window is larger, with an animated weather tile, high and low, rain start note, alert count, top alert strip, click actions and a right-click menu.
+**1.5.4:** the blue background behind the weather art in the mini window is gone, and the art draws directly on the card with deeper colours on light themes.
+
+**1.5.3:** lightning now starts behind the cloud and ends below the cloud base, and thunderstorm with hail weather shows rain, ice stones and lightning under the cloud; and the mini window is larger, with animated weather art, high and low, rain start note, alert count, top alert strip, click actions and a right-click menu.
 
 **1.5.2:** rain and snow in the weather illustration now fall under the cloud and behind it; the build turns off UPX compression and hidden, encoded PowerShell calls to remove common triggers for a Windows Defender false positive (`Trojan:Win32/Bearfoos.A!ml`); and the README has steps for antivirus warnings.
 
@@ -53,7 +55,7 @@ No account. No API key. No payment. No tracking.
 
 **1.2.1:** places load in parallel, the 8-place limit is enforced, and more labels follow the selected language.
 
-- **Tray icon** with quick actions, and an improved **mini window** that stays on top with an animated weather tile, high and low, rain note, top alert strip and right-click menu.
+- **Tray icon** with quick actions, and an improved **mini window** that stays on top with an animated weather art, high and low, rain note, top alert strip and right-click menu.
 - **Alert types you control.** Switch notifications on or off for 17 alert types.
 - **Keyboard shortcuts**, a **manual tone picker**, and **quiet hours**.
 - **Watch up to 8 places** at the same time.
@@ -150,7 +152,7 @@ No account. No API key. No payment. No tracking.
 - Tray icon with Open, Refresh, Mini window, Pause, Snooze, Settings and Quit.
 - Close to the tray: the window close button asks whether to send the app to
   the system tray or close it. Alerts keep arriving in the tray.
-- Mini window with an animated weather tile, temperature, condition, place,
+- Mini window with an animated weather art, temperature, condition, place,
   high and low, rain start note, alert count and the top alert in a colored
   strip. Click the alert strip to open Alerts, double-click to open the main
   window, and right-click for the menu. Drag it anywhere; the position is saved.
@@ -237,7 +239,7 @@ window from the tray. **Quit** in the tray menu closes the app without asking.
 
 Press **Ctrl+M**, use the tray menu, or turn on **Show the mini window** in
 Settings. The mini window stays above other windows. It shows an animated
-weather tile for the current conditions, the high and low, the rain start note,
+weather art for the current conditions, the high and low, the rain start note,
 the alert count and the top active alert in a colored strip. Click the alert
 strip or the alert count to open the Alerts page, double-click the card to open
 the main window, and right-click for Open, Refresh now, Alerts and Close. Drag

@@ -17,7 +17,6 @@ class MiniWindow(tk.Toplevel):
     BASE_W, BASE_H = 360, 212
     ART_X, ART_Y, ART_W, ART_H = 212, 50, 134, 116
     STRIP_Y0, STRIP_Y1 = 176, 202
-    TILE_BG = "#14325A"
 
     def __init__(self, app):
         super().__init__(app)
@@ -75,6 +74,11 @@ class MiniWindow(tk.Toplevel):
         return bool(cur) and (cur.get("temp") is not None or cur.get("code") is not None)
 
     @staticmethod
+    def _light_card():
+        """The art sits on the card, so follow the card colour for contrast."""
+        return theme.luminance(theme.CARD) > 0.55
+
+    @staticmethod
     def _readable(color, bg):
         """Darken a status colour until it reads well on a light tint."""
         for amount in (0.0, 0.2, 0.35, 0.5, 0.65):
@@ -101,7 +105,8 @@ class MiniWindow(tk.Toplevel):
             return
         ax, ay, aw, ah = self._art_box
         draw_scene(self.canvas, ax, ay, aw, ah, self._kind(cur), cur.get("is_day", True),
-                   self.scene_state, dt, tags="mini_art", moon_bg=self.TILE_BG)
+                   self.scene_state, dt, tags="mini_art", moon_bg=theme.CARD,
+                   light=self._light_card())
 
     def _draw(self) -> None:
         c = self.canvas
@@ -198,16 +203,15 @@ class MiniWindow(tk.Toplevel):
                           anchor="nw", font=f_rain,
                           fill=theme.ACCENT if raining else theme.MUTED)
 
-        # Animated weather tile.
+        # Animated weather art, drawn directly on the card background.
         ax, ay, aw, ah = self._art_box
-        paint.round_rect(c, ax, ay, ax + aw, ay + ah, 14 * s, fill=self.TILE_BG,
-                         outline="#27496F")
         if self._has_weather(cur):
             draw_scene(c, ax, ay, aw, ah, self._kind(cur), cur.get("is_day", True),
-                       self.scene_state, 0.04, tags="mini_art", moon_bg=self.TILE_BG)
+                       self.scene_state, 0.04, tags="mini_art", moon_bg=theme.CARD,
+                       light=self._light_card())
         else:
             c.create_text(ax + aw / 2, ay + ah / 2, text="--",
-                          font=theme.font(18, "bold"), fill="#8FB6DC")
+                          font=theme.font(18, "bold"), fill=theme.MUTED)
 
         # Bottom strip: the top alert, or the all-clear note.
         sx0, sy0, sx1, sy1 = 14 * s, self.STRIP_Y0 * s, w - 14 * s, self.STRIP_Y1 * s
