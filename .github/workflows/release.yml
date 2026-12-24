@@ -32,7 +32,7 @@ jobs:
           $prodvers = "prodvers=(" + $fixed + ")"
           if (-not ($info.Contains($filevers) -and $info.Contains($prodvers) -and $info.Contains("'${tag}.0'"))) { throw "build/version_info.txt does not match ${tag}.0" }
       - name: Compile
-        run: python -m compileall -q weather_monitor main.py main_dev.py tools/write_release_notes.py tools/check_130_features.py tools/check_130_delivery.py tools/check_131_close.py tools/check_133_admin_start.py tools/check_dev_copy.py tools/check_followups.py tools/check_140_features.py tools/check_phoneview.py tools/check_station.py tools/check_automation.py tools/check_evidence.py tools/check_events.py tools/check_sky.py
+        run: python -m compileall -q weather_monitor main.py main_dev.py tools/write_release_notes.py tools/check_130_features.py tools/check_130_delivery.py tools/check_131_close.py tools/check_133_admin_start.py tools/check_dev_copy.py tools/check_followups.py tools/check_140_features.py tools/check_150_outdoors.py tools/check_phoneview.py tools/check_station.py tools/check_automation.py tools/check_evidence.py tools/check_events.py tools/check_sky.py
       - name: Offline checks
         run: |
           python tools/check_131_close.py
@@ -49,6 +49,7 @@ jobs:
           python tools/check_evidence.py
           python tools/check_events.py
           python tools/check_sky.py
+          python tools/check_150_outdoors.py
       - name: Build exe and checksum
         shell: powershell
         run: powershell -ExecutionPolicy Bypass -File build.ps1

@@ -5,6 +5,7 @@ import ctypes
 import json
 import os
 import time
+import urllib.parse
 
 from . import config
 
@@ -13,13 +14,18 @@ _KNOWN = ("open", "radar", "settings", "refresh", "mini", "snooze", "health", "a
 
 
 def parse_uri(value: str) -> str:
-    text = (value or "").strip().lower()
-    if text.startswith("wam://"):
-        text = text[6:]
-    elif text.startswith("wam:"):
-        text = text[4:].lstrip("/")
-    text = text.split("?", 1)[0].split("/", 1)[0].strip()
-    return text if text in _KNOWN else ""
+    raw = (value or "").strip()
+    low = raw.lower()
+    if low.startswith("wam://"):
+        raw = raw[6:]
+    elif low.startswith("wam:"):
+        raw = raw[4:].lstrip("/")
+    head, _sep, query = raw.partition("?")
+    kind = head.split("/", 1)[0].strip().lower()
+    if kind == "ack":
+        ids = (urllib.parse.parse_qs(query).get("ids") or [""])[0]
+        return ("ack:" + ids[:400]) if ids else ""
+    return kind if kind in _KNOWN else ""
 
 
 def queue_command(kind: str) -> None:
@@ -47,7 +53,9 @@ def take_command() -> str:
     except (TypeError, ValueError):
         age = 999
     kind = str(payload.get("cmd") or "")
-    return kind if age < 180 and kind in _KNOWN else ""
+    if age >= 180 or len(kind) > 500:
+        return ""
+    return kind if kind in _KNOWN or kind.startswith("ack:") else ""
 
 
 def claim_single_instance(name: str = "WeatherAlertMonitor.Running") -> bool:

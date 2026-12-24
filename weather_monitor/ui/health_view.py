@@ -190,6 +190,9 @@ class HealthPage(tk.Frame):
         self.pollen_forecast = label(pollen_card.body, "", 8, fg=theme.TEXT_SOFT,
                                      bg=pollen_card.fill, wraplength=300, justify="left")
         self.pollen_forecast.pack(anchor="w", pady=(6, 0))
+        self.asthma_note = label(pollen_card.body, "", 8, fg=theme.WARN,
+                                 bg=pollen_card.fill, wraplength=300, justify="left")
+        self.asthma_note.pack(anchor="w", pady=(6, 0))
 
         # ---------------------------------------------------------- UV / sea
         bottom = tk.Frame(page, bg=theme.BG)
@@ -330,6 +333,7 @@ class HealthPage(tk.Frame):
                                      f"{human_time_ago(__import__('time').time() - self.app.last_update)}")
         self._show_air(air)
         self._show_pollen(air)
+        self._show_asthma(air, weather)
         self._show_uv(cur)
         self._show_marine(marine, cur)
         self._show_lightning(data.get("lightning"))
@@ -439,6 +443,21 @@ class HealthPage(tk.Frame):
         else:
             self.pollen_note.config(text="" if found else i18n.t("health.pollen_note"))
         self._show_pollen_forecast(air)
+
+    def _show_asthma(self, air, weather) -> None:
+        try:
+            from ..alerts import thunderstorm_asthma_risk
+            info = thunderstorm_asthma_risk(weather, air,
+                                            allergens=self.app.settings.get("allergens"))
+        except Exception:
+            info = None
+        if not info:
+            self.asthma_note.config(text="")
+            return
+        high = info.get("risk") == "high"
+        key = "health.asthma_high" if high else "health.asthma_moderate"
+        self.asthma_note.config(text=i18n.t(key, headline=info.get("headline") or ""),
+                                fg=theme.EXTREME if high else theme.WARN)
 
     def _show_pollen_forecast(self, air) -> None:
         hourly = (air or {}).get("hourly") or {}

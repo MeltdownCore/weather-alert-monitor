@@ -174,6 +174,22 @@ class Settings:
     def was_seen(self, alert_id: str) -> bool:
         return alert_id in (self.get("seen_alerts", {}) or {})
 
+    # acknowledgement bookkeeping -------------------------------------
+    def mark_acknowledged(self, alert_id: str) -> None:
+        acked = dict(self.get("acknowledged_alerts", {}) or {})
+        acked[alert_id] = int(time.time())
+        cutoff = time.time() - 7 * 86400
+        self.set("acknowledged_alerts",
+                 {k: v for k, v in acked.items()
+                  if isinstance(v, (int, float)) and v >= cutoff})
+
+    def was_acknowledged(self, alert_id: str) -> bool:
+        acked = self.get("acknowledged_alerts", {}) or {}
+        value = acked.get(alert_id)
+        if not isinstance(value, (int, float)):
+            return False
+        return value >= time.time() - 7 * 86400
+
 
 class JsonCache:
     """Tiny TTL cache backed by a JSON file."""

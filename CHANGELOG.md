@@ -3,6 +3,22 @@
 All notable changes to Weather Alert Monitor are listed here.
 The format follows Keep a Changelog, and the version numbers follow Semantic Versioning.
 
+## 1.5.0 - 2026-12-24
+
+### Added
+- **Outdoors page.** A new page with cards for the snow report, river level watch, tide and coastal flood watch, tropical cyclone tracker, wildfire smoke watch, garden and soil watch, solar output forecast, and indoor comfort and window guide.
+- **Full snow alerts and reports.** Snow alerts for heavy snow, light snow, blizzards, snow squalls, blowing snow, freezing rain and black ice, with a snow report and snowfall totals on the Dashboard, Forecast and phone view. Snow reporting works during alerts in other categories and uses estimated snowfall during MET Norway backup weather.
+- **Alert acknowledgement and repeat reminders.** Severe and extreme alerts repeat until acknowledged from the toast or Alerts page, with a repeat interval and limit in Settings.
+- **Warning update and cancel notices, and all-clear recap.** Notices when an official warning changes or ends, and a storm recap with duration, peak gust and peak rain when it is over.
+- **More alerts.** River flood and rapid river rise, high tide above MHHW, nearby tropical cyclones, wildfire smoke, dry or frosty garden soil, low solar output and thunderstorm asthma.
+- **Map pin place picker.** Pick a place on a small map in Settings or the welcome window.
+- **MET Norway backup weather.** Weather falls back to the MET Norway compact forecast when Open-Meteo fails.
+- **New alert types and notification switches.** Settings add switches for repeat reminders, warning updates and all-clear notices, and new Outdoors settings.
+- **Hazard timeline legend.** The Dashboard timeline now has a small table that explains the color levels and limits for each row.
+
+### Changed
+- The version is now 1.5.0.
+
 ## 1.4.2 - 2026-12-20
 
 ### Changed

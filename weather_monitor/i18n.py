@@ -87,6 +87,14 @@ _STRINGS: dict[str, dict[str, str]] = {
     code: dict(zip(_KEYS, values)) for code, values in _RAW[1].items()
 }
 
+try:
+    from .i18n_extra import EXTRA as _EXTRA
+    for _code, _table in _EXTRA.items():
+        if _code in _STRINGS:
+            _STRINGS[_code].update(_table)
+except Exception:
+    pass
+
 
 def set_language(code: str | None) -> str:
     global _LANG

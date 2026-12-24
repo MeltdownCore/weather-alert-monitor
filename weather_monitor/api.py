@@ -26,19 +26,20 @@ _SSL_CTX = None
 
 _current_fields = ",".join((
     "temperature_2m", "relative_humidity_2m", "apparent_temperature", "is_day",
-    "precipitation", "rain", "snowfall", "weather_code", "cloud_cover",
+    "precipitation", "rain", "snowfall", "snow_depth", "weather_code", "cloud_cover",
     "pressure_msl", "surface_pressure", "wind_speed_10m", "wind_direction_10m",
     "wind_gusts_10m", "uv_index", "visibility", "dew_point_2m",
 ))
 _hourly_fields = ",".join((
     "temperature_2m", "apparent_temperature", "precipitation", "precipitation_probability",
-    "weather_code", "wind_speed_10m", "wind_gusts_10m", "snowfall", "visibility",
-    "freezing_level_height", "cape", "uv_index", "pressure_msl",
+    "weather_code", "wind_speed_10m", "wind_gusts_10m", "wind_direction_10m", "snowfall",
+    "snow_depth", "visibility", "freezing_level_height", "cape", "uv_index", "pressure_msl",
+    "soil_moisture_0_to_7cm", "soil_temperature_0_to_7cm", "et0_fao_evapotranspiration",
 ))
 _daily_fields = ",".join((
     "weather_code", "temperature_2m_max", "temperature_2m_min", "apparent_temperature_max",
     "sunrise", "sunset", "daylight_duration", "precipitation_sum", "rain_sum", "snowfall_sum",
-    "precipitation_probability_max", "wind_speed_10m_max", "wind_gusts_10m_max",
+    "snow_depth_max", "precipitation_probability_max", "wind_speed_10m_max", "wind_gusts_10m_max",
     "wind_direction_10m_dominant", "uv_index_max",
 ))
 _EXTRA_HOURLY = "cape,visibility,wind_gusts_10m,snowfall,precipitation,apparent_temperature,weather_code,temperature_2m"
@@ -185,7 +186,7 @@ def reverse_label(lat: float, lon: float) -> dict | None:
 
 
 # ------------------------------------------------------------------ weather
-def fetch_weather(lat: float, lon: float) -> dict:
+def _fetch_open_meteo(lat: float, lon: float) -> dict:
     params = {
         "latitude": f"{lat:.4f}",
         "longitude": f"{lon:.4f}",
@@ -204,6 +205,27 @@ def fetch_weather(lat: float, lon: float) -> dict:
     url = "https://api.open-meteo.com/v1/forecast?" + urllib.parse.urlencode(params)
     data = get_json(url, timeout=20, retries=2)
     return _normalise_weather(data)
+
+
+def _fetch_metno_backup(lat: float, lon: float) -> dict:
+    """Backup forecast from MET Norway (free, no key, global coverage)."""
+    url = ("https://api.met.no/weatherapi/locationforecast/2.0/compact?"
+           + urllib.parse.urlencode({"lat": f"{lat:.4f}", "lon": f"{lon:.4f}"}))
+    data = get_json(url, timeout=20, retries=1)
+    return _normalise_metno(data, lat, lon)
+
+
+def fetch_weather(lat: float, lon: float) -> dict:
+    """Fetch weather, with an automatic backup source if Open-Meteo fails."""
+    try:
+        return _fetch_open_meteo(lat, lon)
+    except Exception as exc:  # noqa: BLE001
+        try:
+            fallback = _fetch_metno_backup(lat, lon)
+            fallback["primary_error"] = str(exc) or exc.__class__.__name__
+            return fallback
+        except Exception as backup_exc:  # noqa: BLE001
+            raise NetworkError(f"Open-Meteo: {exc}; backup MET Norway: {backup_exc}") from backup_exc
 
 
 def _series(block: dict, key: str) -> list:
@@ -285,6 +307,7 @@ def _normalise_weather(data: dict) -> dict:
             "precip": current.get("precipitation") or 0.0,
             "rain": current.get("rain") or 0.0,
             "snow": current.get("snowfall") or 0.0,
+            "snow_depth": current.get("snow_depth"),
             "code": current.get("weather_code"),
             "cloud": current.get("cloud_cover"),
             "pressure": current.get("pressure_msl") or current.get("surface_pressure"),
@@ -304,12 +327,18 @@ def _normalise_weather(data: dict) -> dict:
             "prob": hcut("precipitation_probability"),
             "code": hcut("weather_code"),
             "wind": hcut("wind_speed_10m"),
+            "wind_dir": hcut("wind_direction_10m"),
             "gust": hcut("wind_gusts_10m"),
             "snow": hcut("snowfall"),
+            "snow_depth": hcut("snow_depth"),
             "visibility": hcut("visibility"),
+            "freezing": hcut("freezing_level_height"),
             "cape": hcut("cape"),
             "uv": hcut("uv_index"),
             "pressure": hcut("pressure_msl"),
+            "soil_moisture": hcut("soil_moisture_0_to_7cm"),
+            "soil_temp": hcut("soil_temperature_0_to_7cm"),
+            "et0": hcut("et0_fao_evapotranspiration"),
         },
         "minutely": {
             "time": _series(data.get("minutely_15") or {}, "time"),
@@ -327,12 +356,192 @@ def _normalise_weather(data: dict) -> dict:
             "precip_sum": dcut("precipitation_sum"),
             "rain_sum": dcut("rain_sum"),
             "snow_sum": dcut("snowfall_sum"),
+            "snow_depth_max": dcut("snow_depth_max"),
             "prob_max": dcut("precipitation_probability_max"),
             "wind_max": dcut("wind_speed_10m_max"),
             "gust_max": dcut("wind_gusts_10m_max"),
             "wind_dir": dcut("wind_direction_10m_dominant"),
             "uv_max": dcut("uv_index_max"),
         },
+    }
+    norm["summary"] = _build_summary(norm)
+    norm["source"] = "Open-Meteo"
+    norm["backup"] = False
+    return norm
+
+
+def _metno_code(symbol: str) -> int:
+    """Map a MET Norway symbol_code to a WMO weather code."""
+    s = str(symbol or "").lower()
+    if not s:
+        return 3
+    if "thunder" in s:
+        return 95
+    if "sleet" in s:
+        return 56 if "light" in s else 66
+    if "snow" in s:
+        if "heavy" in s:
+            return 75
+        if "light" in s or "showers" in s:
+            return 71
+        return 73
+    if "rain" in s:
+        if "heavy" in s:
+            return 65
+        if "light" in s:
+            return 61
+        return 63
+    if "drizzle" in s:
+        return 51
+    if "fog" in s:
+        return 45
+    if "cloudy" in s:
+        return 2 if "partly" in s else 3
+    if "clear" in s or "fair" in s or "sun" in s:
+        return 1 if "fair" in s else 0
+    return 3
+
+
+def _normalise_metno(data: dict, lat: float, lon: float) -> dict:
+    """Convert a MET Norway compact forecast to the app's weather shape."""
+    ts = ((data or {}).get("properties") or {}).get("timeseries") or []
+    if not isinstance(ts, list) or not ts:
+        raise ValueError("No timeseries in MET Norway response")
+    try:
+        offset_h = max(-12, min(14, int(round(float(lon) / 15.0))))
+    except (TypeError, ValueError):
+        offset_h = 0
+    tz = timezone(timedelta(hours=offset_h))
+    parsed = []
+    for entry in ts[:72]:
+        if not isinstance(entry, dict):
+            continue
+        stamp = str(entry.get("time") or "")
+        try:
+            dt = datetime.fromisoformat(stamp.replace("Z", "+00:00"))
+        except ValueError:
+            continue
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        body = entry.get("data") or {}
+        inst = ((body.get("instant") or {}).get("details") or {})
+        next1 = body.get("next_1_hours") or {}
+        next6 = body.get("next_6_hours") or {}
+        next12 = body.get("next_12_hours") or {}
+        d1 = next1.get("details") or {}
+        d6 = next6.get("details") or {}
+        d12 = next12.get("details") or {}
+        precip = d1.get("precipitation_amount")
+        if not isinstance(precip, (int, float)):
+            if isinstance(d6.get("precipitation_amount"), (int, float)):
+                precip = float(d6["precipitation_amount"]) / 6.0
+            elif isinstance(d12.get("precipitation_amount"), (int, float)):
+                precip = float(d12["precipitation_amount"]) / 12.0
+            else:
+                precip = 0.0
+        prob = d1.get("probability_of_precipitation")
+        if not isinstance(prob, (int, float)):
+            prob = d6.get("probability_of_precipitation")
+        symbol = ((next1.get("summary") or {}).get("symbol_code")
+                  or (next6.get("summary") or {}).get("symbol_code")
+                  or (next12.get("summary") or {}).get("symbol_code") or "")
+        wind_ms = inst.get("wind_speed")
+        wind_kmh = round(float(wind_ms) * 3.6, 1) if isinstance(wind_ms, (int, float)) else None
+        # MET Norway has no snowfall field: estimate snow from the symbol and
+        # liquid precipitation (about 1 mm water to 0.7 cm fresh snow).
+        sym = str(symbol or "").lower()
+        precip_mm = float(precip) if isinstance(precip, (int, float)) else 0.0
+        if "sleet" in sym:
+            snow_cm = round(precip_mm * 0.35, 2)
+        elif "snow" in sym:
+            snow_cm = round(precip_mm * 0.7, 2)
+        else:
+            snow_cm = 0.0
+        parsed.append({
+            "time": dt.astimezone(tz).strftime("%Y-%m-%dT%H:%M"),
+            "temp": inst.get("air_temperature"),
+            "humidity": inst.get("relative_humidity"),
+            "dew_point": inst.get("dew_point_temperature"),
+            "cloud": inst.get("cloud_area_fraction"),
+            "pressure": inst.get("air_pressure_at_sea_level"),
+            "wind": wind_kmh,
+            "gust": round(wind_kmh * 1.25, 1) if wind_kmh is not None else None,
+            "wind_dir": inst.get("wind_from_direction"),
+            "precip": round(precip_mm, 2),
+            "snow": snow_cm,
+            "prob": round(float(prob), 0) if isinstance(prob, (int, float)) else None,
+            "code": _metno_code(symbol),
+        })
+    if not parsed:
+        raise ValueError("No usable MET Norway hours")
+    first = parsed[0]
+    n = len(parsed)
+    hourly = {
+        "time": [row["time"] for row in parsed],
+        "temp": [row["temp"] for row in parsed],
+        "feels": [row["temp"] for row in parsed],
+        "precip": [row["precip"] for row in parsed],
+        "prob": [row["prob"] for row in parsed],
+        "code": [row["code"] for row in parsed],
+        "wind": [row["wind"] for row in parsed],
+        "wind_dir": [row["wind_dir"] for row in parsed],
+        "gust": [row["gust"] for row in parsed],
+        "snow": [row["snow"] for row in parsed],
+        "snow_depth": [None] * n,
+        "visibility": [None] * n,
+        "freezing": [None] * n,
+        "cape": [0.0] * n,
+        "uv": [0.0] * n,
+        "pressure": [row["pressure"] for row in parsed],
+        "soil_moisture": [None] * n,
+        "soil_temp": [None] * n,
+        "et0": [None] * n,
+    }
+    days = []
+    by_day: dict[str, list[dict]] = {}
+    for row in parsed:
+        by_day.setdefault(row["time"][:10], []).append(row)
+    for day in sorted(by_day)[:7]:
+        rows = by_day[day]
+        temps = [r["temp"] for r in rows if isinstance(r["temp"], (int, float))]
+        probs = [r["prob"] for r in rows if isinstance(r["prob"], (int, float))]
+        winds = [r["wind"] for r in rows if isinstance(r["wind"], (int, float))]
+        gusts = [r["gust"] for r in rows if isinstance(r["gust"], (int, float))]
+        days.append({
+            "time": day, "code": max((r["code"] for r in rows), default=3),
+            "tmax": max(temps) if temps else None, "tmin": min(temps) if temps else None,
+            "feels_max": max(temps) if temps else None,
+            "sunrise": "", "sunset": "", "daylight_duration": None,
+            "precip_sum": round(sum(r["precip"] for r in rows), 1),
+            "rain_sum": round(sum(r["precip"] for r in rows), 1),
+            "snow_sum": round(sum(r["snow"] for r in rows), 1), "snow_depth_max": None,
+            "prob_max": max(probs) if probs else None,
+            "wind_max": max(winds) if winds else None,
+            "gust_max": max(gusts) if gusts else None,
+            "wind_dir": rows[0].get("wind_dir"), "uv_max": None,
+        })
+    daily = {key: [row.get(key) for row in days] for key in (
+        "time", "code", "tmax", "tmin", "feels_max", "sunrise", "sunset",
+        "daylight_duration", "precip_sum", "rain_sum", "snow_sum", "snow_depth_max",
+        "prob_max", "wind_max", "gust_max", "wind_dir", "uv_max")}
+    norm = {
+        "fetched_at": time.time(),
+        "timezone": f"UTC{offset_h:+d}", "tz_abbr": f"UTC{offset_h:+d}",
+        "utc_offset": offset_h * 3600, "elevation": None,
+        "source": "MET Norway (backup)", "backup": True,
+        "current": {
+            "time": first["time"], "temp": first["temp"], "feels": first["temp"],
+            "humidity": first["humidity"], "dew_point": first["dew_point"],
+            "is_day": True, "precip": first["precip"], "rain": first["precip"],
+            "snow": first["snow"], "snow_depth": None, "code": first["code"],
+            "cloud": first["cloud"], "pressure": first["pressure"],
+            "pressure_drop_3h": None, "wind": first["wind"],
+            "wind_dir": first["wind_dir"], "gust": first["gust"],
+            "uv": None, "visibility": None, "yesterday_temp": None,
+        },
+        "hourly": hourly,
+        "minutely": {"time": [], "precip": [], "prob": []},
+        "daily": daily,
     }
     norm["summary"] = _build_summary(norm)
     return norm
@@ -366,7 +575,7 @@ def _nws_point(lat: float, lon: float) -> str:
     return f"{lat:.4f},{lon:.4f}"
 
 
-def fetch_nws_alerts(lat: float, lon: float) -> list[dict]:
+def fetch_nws_alerts(lat: float, lon: float, raise_errors: bool = False) -> list[dict]:
     """Official US alerts. Returns [] outside the US or on failure."""
     if not (24.0 <= lat <= 50.0 and -125.0 <= lon <= -66.0) and not (51.0 <= lat <= 72.0 and -170.0 <= lon <= -129.0):
         return []
@@ -376,6 +585,8 @@ def fetch_nws_alerts(lat: float, lon: float) -> list[dict]:
     try:
         data = get_json(url, timeout=15, retries=1)
     except NetworkError:
+        if raise_errors:
+            raise
         return []
     out = []
     for feature in data.get("features") or []:
@@ -396,11 +607,14 @@ def fetch_nws_alerts(lat: float, lon: float) -> list[dict]:
             "source": "NWS",
             "geometry": feature.get("geometry") or {},
             "url": props.get("uri") or "https://www.weather.gov",
+            "references": [str(ref.get("identifier")) for ref in (props.get("references") or [])
+                           if isinstance(ref, dict) and ref.get("identifier")],
         })
     return out
 
 
-def fetch_gdacs_alerts(lat: float, lon: float, radius_km: float = 600.0) -> list[dict]:
+def fetch_gdacs_alerts(lat: float, lon: float, radius_km: float = 600.0,
+                       raise_errors: bool = False) -> list[dict]:
     """Worldwide disasters reported by GDACS (cyclones, floods, wildfires)."""
     end = utcnow().date()
     start = end - timedelta(days=14)
@@ -416,6 +630,8 @@ def fetch_gdacs_alerts(lat: float, lon: float, radius_km: float = 600.0) -> list
     try:
         data = get_json(url, timeout=7, retries=0)
     except NetworkError:
+        if raise_errors:
+            raise
         return []
     out = []
     for feature in data.get("features") or []:
@@ -766,7 +982,7 @@ def _iso_after(value: str, when: datetime) -> bool:
     return stamp > when
 
 
-def fetch_eccc_alerts(lat: float, lon: float) -> list[dict]:
+def fetch_eccc_alerts(lat: float, lon: float, raise_errors: bool = False) -> list[dict]:
     """Official Environment Canada weather alerts near the point."""
     if not _in_canada(lat, lon):
         return []
@@ -777,6 +993,8 @@ def fetch_eccc_alerts(lat: float, lon: float) -> list[dict]:
     try:
         data = get_json(url, timeout=20, retries=1)
     except NetworkError:
+        if raise_errors:
+            raise
         return []
     now = utcnow()
     out = []

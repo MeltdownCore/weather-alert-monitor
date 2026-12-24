@@ -41,6 +41,24 @@ def world_to_lonlat(x: float, y: float, zoom: int) -> tuple[float, float]:
     return math.degrees(lat_rad), lon
 
 
+def latlon_to_view_xy(center_lat: float, center_lon: float, zoom: int,
+                      width: int, height: int, lat: float, lon: float) -> tuple[float, float]:
+    """Return the canvas pixel of a coordinate for a centered map view."""
+    zoom = max(1, min(max_zoom(), int(zoom)))
+    cx, cy = lonlat_to_world(center_lat, center_lon, zoom)
+    x, y = lonlat_to_world(lat, lon, zoom)
+    return width / 2.0 + (x - cx), height / 2.0 + (y - cy)
+
+
+def view_to_latlon(center_lat: float, center_lon: float, zoom: int,
+                   width: int, height: int, px: float, py: float) -> tuple[float, float]:
+    """Return (lat, lon) for a pixel in a centered map view."""
+    zoom = max(1, min(max_zoom(), int(zoom)))
+    cx, cy = lonlat_to_world(center_lat, center_lon, zoom)
+    lat, lon = world_to_lonlat(cx + (px - width / 2.0), cy + (py - height / 2.0), zoom)
+    return max(-85.0, min(85.0, float(lat))), float(lon)
+
+
 def tiles_for_view(lat, lon, width, height, zoom):
     cx, cy = lonlat_to_world(lat, lon, zoom)
     left, top = cx - width / 2, cy - height / 2

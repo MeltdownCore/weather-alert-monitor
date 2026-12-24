@@ -55,6 +55,30 @@ CHECKLIST_ITEMS = {
             "Avoid driving on untreated roads.",
             "Charge phones in case of power cuts.",
             "Wear shoes with good grip outside."),
+    "smoke": ("Close windows and doors to keep smoke out.",
+              "Reduce hard activity outside, especially for children and older people.",
+              "Use an air filter or clean filter if you have one.",
+              "Follow local air quality advice."),
+    "river": ("Move people and valuables away from low river banks.",
+              "Do not drive or walk through flooded roads.",
+              "Watch river levels and local warnings.",
+              "Be ready to move to higher ground."),
+    "tide": ("Move valuables away from low waterfront areas.",
+             "Avoid low coastal roads near high tide.",
+             "Check local coastal flood advice.",
+             "Watch wind and wave forecasts."),
+    "asthma": ("Stay indoors with windows closed before and during the storm.",
+               "Keep your reliever inhaler near you.",
+               "Follow your asthma action plan.",
+               "Seek help for breathing trouble."),
+    "soil": ("Water deeply in the early morning or evening.",
+             "Cover or bring in tender plants before frost.",
+             "Add mulch to keep soil moisture.",
+             "Check young plants and seedlings."),
+    "solar": ("Plan heavy electricity use for sunnier hours.",
+              "Charge batteries while the sun shines.",
+              "Check panels for snow or dirt.",
+              "Expect lower output on cloudy days."),
     "fire": ("Close windows and doors to keep smoke out.",
              "Pack medicine, documents, water and a phone charger.",
              "Know your evacuation route and follow officials.",
@@ -176,7 +200,8 @@ class EvidenceDialog(tk.Toplevel):
 
 
 class AlertCard(tk.Frame):
-    def __init__(self, master, alert, bg=theme.CARD, on_evidence=None):
+    def __init__(self, master, alert, bg=theme.CARD, on_evidence=None,
+                 on_ack=None, acknowledged=False):
         super().__init__(master, bg=bg)
         self.alert = alert
         self.bg = bg
@@ -211,6 +236,13 @@ class AlertCard(tk.Frame):
                                height=28, variant="ghost",
                                font=theme.font(8, "bold"))
         self.more.pack(side="right", padx=(8, 0))
+        if on_ack is not None and acknowledged:
+            Chip(self.top, i18n.t("alerts.acknowledged"), theme.OK, bg=bg,
+                 height=22).pack(side="right", padx=(8, 0))
+        elif on_ack is not None and getattr(alert, "rank", 0) >= 2:
+            PillButton(self.top, i18n.t("alerts.acknowledge"), command=on_ack,
+                       height=28, variant="soft", icon="check",
+                       font=theme.font(8, "bold")).pack(side="right", padx=(8, 0))
         if on_evidence is not None:
             PillButton(self.top, i18n.t("evidence.log"), command=on_evidence,
                        height=28, variant="ghost",
@@ -404,7 +436,11 @@ class AlertsPage(tk.Frame):
             holder = RoundCard(self.scroll.inner, radius=16, pad=10)
             holder.pack(fill="x", pady=(0, 10))
             card = AlertCard(holder.body, alert, bg=holder.fill,
-                             on_evidence=lambda a=alert: EvidenceDialog(self.app, a, self.refresh_data))
+                             on_evidence=lambda a=alert: EvidenceDialog(self.app, a, self.refresh_data),
+                             on_ack=(lambda a=alert: self.app.acknowledge_alert(a))
+                             if hasattr(self.app, "acknowledge_alert") else None,
+                             acknowledged=bool(getattr(self.app, "is_acknowledged",
+                                                        lambda a: False)(alert)))
             card.pack(fill="x")
             card.set_wraplength(width * 0.72)
             self.cards.append(holder)

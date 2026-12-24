@@ -68,6 +68,12 @@ CATEGORY_META = {
     "event": ("Event weather", "clock"),
     "lightning": ("Lightning", "bolt"),
     "space": ("Space weather", "sparkle"),
+    "smoke": ("Wildfire smoke", "fire"),
+    "river": ("River flood", "flood"),
+    "tide": ("Coastal flood", "wave"),
+    "asthma": ("Thunderstorm asthma", "fog"),
+    "soil": ("Soil and garden", "sun"),
+    "solar": ("Solar output", "sun"),
     "other": ("Weather alert", "alert"),
 }
 
@@ -88,21 +94,35 @@ def categorize(event: str, description: str = "") -> str:
         return "tornado"
     if "tsunami" in name or "tsunami" in text:
         return "tsunami"
-    if "thunderstorm" in name or "tstm" in name or "squall" in name:
+    # Snow squalls, blizzards and lake-effect snow must win over the generic
+    # "squall" or "winter" keywords below.
+    if ("thunderstorm" in name or "tstm" in name
+            or ("squall" in name and "snow" not in name)):
         return "thunderstorm"
     if any(w in name for w in ("hurricane", "typhoon", "cyclone", "tropical storm")):
         return "hurricane"
+    if any(w in name for w in ("ice storm", "freezing rain", "freezing drizzle", "sleet",
+                               "icy roads", "ice warning", "ice advisory")):
+        return "ice"
+    if any(w in name for w in ("snow", "blizzard", "winter storm", "winter weather",
+                               "snowfall", "avalanche", "freezing spray", "lake effect")):
+        return "snow"
+    if "smoke" in name:
+        return "smoke"
     if "flash flood" in text or "flood" in text or "inundation" in text or "storm surge" in text:
         return "flood"
     if "thunderstorm" in text or "tstm" in text:
         return "thunderstorm"
     if any(w in text for w in ("hurricane", "typhoon", "cyclone", "tropical storm")):
         return "hurricane"
-    if "ice" in text or "freezing rain" in text or "sleet" in text:
+    if ("ice storm" in text or "freezing rain" in text or "freezing drizzle" in text
+            or "sleet" in text or "icy roads" in text):
         return "ice"
     if any(w in text for w in ("snow", "blizzard", "winter storm", "winter weather", "snowfall",
-                               "avalanche")):
+                               "avalanche", "freezing spray", "lake effect")):
         return "snow"
+    if "smoke" in text:
+        return "smoke"
     if "fog" in text or "visibility" in text:
         return "fog"
     if any(w in text for w in ("heat", "hot", "high temperature", "high-temperature")):
@@ -112,7 +132,7 @@ def categorize(event: str, description: str = "") -> str:
         return "cold"
     if "wind" in text or "gale" in text:
         return "wind"
-    if "fire" in text or "smoke" in text:
+    if "fire" in text:
         return "fire"
     if "dust" in text or "sand" in text:
         return "dust"
@@ -152,6 +172,7 @@ def from_nws(raw: dict) -> Alert:
         sound=sound_for(category),
         derived=False,
         icon=CATEGORY_META.get(category, CATEGORY_META["other"])[1],
+        extra={"references": [str(ref) for ref in (raw.get("references") or []) if ref]},
     )
 
 
@@ -508,33 +529,158 @@ def derive_alerts(weather: dict, place: dict) -> list[Alert]:
         ))
 
     # --- snow / ice ---------------------------------------------------
-    snow24 = sum(v for v in snow if isinstance(v, (int, float)))
-    if snow24 >= 10:
-        idx = next((i for i, v in enumerate(snow) if isinstance(v, (int, float)) and v >= 1.5), 0)
+    try:
+        from . import snow as snow_mod
+        sr = snow_mod.report(weather)
+    except Exception:
+        sr = {}
+    snow24 = float(sr.get("next_24h_cm") or 0.0)
+    snow6 = float(sr.get("next_6h_cm") or 0.0)
+    snow12 = float(sr.get("next_12h_cm") or 0.0)
+    peak1 = float(sr.get("peak_1h_cm") or 0.0)
+    gust_snow = sr.get("peak_gust_snow_kmh")
+    min_vis_snow = sr.get("min_vis_snow_m")
+
+    def snow_index(threshold=0.1):
+        for i, value in enumerate(snow[:24]):
+            if isinstance(value, (int, float)) and value >= threshold:
+                return i
+        return min(23, max(0, len(times) - 1))
+
+    last_snow = 0
+    for i in range(min(24, len(snow)) - 1, -1, -1):
+        if isinstance(snow[i], (int, float)) and snow[i] >= 0.1:
+            last_snow = i
+            break
+    first_snow = snow_index()
+
+    # Freezing rain / freezing drizzle.
+    snow_block_start = len(out)
+    fr_idx = next((i for i, c in enumerate(code)
+                   if isinstance(c, (int, float)) and c in (56, 57, 66, 67)), None)
+    if fr_idx is not None:
+        ice_heavy = any(isinstance(c, (int, float)) and c in (66, 67) for c in code)
+        p_at = _pick(precip, fr_idx) or 0
+        if p_at >= 1.0:
+            ice_heavy = True
+        out.append(_mk(
+            "Ice Storm Warning" if ice_heavy else "Freezing Rain Advisory",
+            "ice", "severe" if ice_heavy else "moderate",
+            "Freezing rain expected" if ice_heavy else "Freezing drizzle possible",
+            ("Freezing rain can glaze roads, steps, trees and power lines. "
+             "Icy surfaces are likely."),
+            "Avoid driving and walking on untreated surfaces. Charge your phone in case of power cuts.",
+            onset=when(fr_idx), ends=end_at(fr_idx, 6), key="ice",
+        ))
+
+    # Black ice / icy roads advisory when there is no freezing-rain alert.
+    black_ice = sr.get("black_ice_risk") or "none"
+    if fr_idx is None and black_ice in ("moderate", "high"):
+        ice_i = 0
+        for i in range(min(24, len(temp))):
+            t = temp[i]
+            p = precip[i] if i < len(precip) else None
+            c = code[i] if i < len(code) else None
+            s = snow[i] if i < len(snow) else None
+            if (isinstance(c, (int, float)) and c in (56, 57, 66, 67)) or (
+                    isinstance(t, (int, float)) and t <= 0.5
+                    and ((isinstance(p, (int, float)) and p >= 0.3)
+                         or (isinstance(s, (int, float)) and s >= 0.5))):
+                ice_i = i
+                break
+        out.append(_mk(
+            "Black Ice Advisory", "ice", "moderate" if black_ice == "moderate" else "severe",
+            "Icy roads and paths possible",
+            "Rain, wet snow or melting snow can freeze on roads, bridges and paths near or "
+            "below 0 °C.",
+            "Slow down and leave extra distance. Watch for ice on bridges and shaded roads. "
+            "Treat steps and paths if you can.",
+            onset=when(ice_i), ends=end_at(ice_i, 6), key="ice-black",
+        ))
+
+    # Main snow alert: blizzard, winter storm, squall, advisory or light snow.
+    if sr.get("blizzard"):
+        out.append(_mk(
+            "Blizzard Warning", "snow", "severe",
+            f"Blizzard conditions: {snow24:.0f} cm of snow, gusts near {gust_snow:.0f} km/h",
+            "Heavy snow with strong wind and very low visibility can make travel dangerous.",
+            "Avoid travel. If you must go out, carry warm clothes, water and a phone charger. "
+            "Check on neighbours and keep heating fuel ready.",
+            onset=when(first_snow), ends=end_at(last_snow, 3), key="snow",
+        ))
+    elif snow24 >= 10 or snow6 >= 5 or snow12 >= 7:
         out.append(_mk(
             "Winter Storm Warning", "snow", "severe",
             f"Heavy snow: {snow24:.0f} cm in 24 h",
             f"Snowfall near {snow24:.0f} cm is possible in the next 24 hours. Travel can become difficult.",
             "Delay unnecessary travel. Carry warm clothes and a phone charger if you must drive.",
-            onset=when(idx), ends=end_at(idx, 12), key="snow",
+            onset=when(first_snow), ends=end_at(last_snow, 3), key="snow",
+        ))
+    elif sr.get("squall"):
+        out.append(_mk(
+            "Snow Squall Warning", "snow", "severe",
+            f"Sudden heavy snow: {peak1:.0f} cm in 1 h with gusts near {gust_snow:.0f} km/h",
+            "A brief burst of intense snow can drop visibility to near zero and coat roads in minutes.",
+            "Delay travel until the squall passes. Slow down, use low-beam lights and keep a wide gap.",
+            onset=when(first_snow), ends=end_at(last_snow, 2), key="snow-squall",
         ))
     elif snow24 >= 4:
+        headline = f"Snowfall up to {snow24:.0f} cm"
+        if sr.get("blowing_snow_risk") == "high" and isinstance(gust_snow, (int, float)):
+            headline += f" · blowing snow gusts {gust_snow:.0f} km/h"
         out.append(_mk(
             "Snow Advisory", "snow", "moderate",
-            f"Snowfall up to {snow24:.0f} cm",
+            headline,
+            "Moderate snow may make roads slippery and reduce visibility.",
+            "Allow extra travel time, clear paths and watch for ice on bridges.",
+            onset=when(first_snow), ends=end_at(last_snow, 3), key="snow",
+        ))
+    elif snow24 >= 2 or peak1 >= 1.0 or snow6 >= 1.5:
+        out.append(_mk(
+            "Snow Advisory", "snow", "moderate",
+            f"Snowfall up to {snow24:.0f} cm" + (f" ({peak1:.1f} cm in 1 h)" if peak1 >= 1.0 else ""),
             "Light to moderate snow may make roads slippery.",
             "Allow extra travel time and watch for ice on bridges.",
-            onset=times[0], ends=end_at(min(23, len(times) - 1)), key="snow",
+            onset=when(first_snow), ends=end_at(last_snow, 2), key="snow",
         ))
-    if any(isinstance(c, (int, float)) and c in (66, 67) for c in code):
-        i = next(i for i, c in enumerate(code) if isinstance(c, (int, float)) and c in (66, 67))
+    elif snow24 >= 0.5 or snow12 >= 0.3 or peak1 >= 0.3:
         out.append(_mk(
-            "Ice Storm Warning", "ice", "severe",
-            "Freezing rain expected",
-            "Freezing rain can glaze roads, steps and power lines.",
-            "Avoid driving and walking on untreated surfaces. Charge your phone in case of power cuts.",
-            onset=when(i), ends=end_at(i, 6), key="ice",
+            "Light Snow Advisory", "snow", "minor",
+            f"Light snow: up to {snow24:.1f} cm in 24 h",
+            "A dusting to light snow can make roads and paths slick, especially overnight.",
+            "Watch for icy patches on bridges and steps. Allow a little extra travel time.",
+            onset=when(first_snow), ends=end_at(last_snow, 2), key="snow-light",
         ))
+    elif sr.get("blowing_snow_risk") in ("moderate", "high"):
+        blow_gust = sr.get("blowing_snow_gust_kmh")
+        out.append(_mk(
+            "Blowing Snow Advisory", "snow", "moderate" if sr.get("blowing_snow_risk") == "high" else "minor",
+            (f"Blowing snow with gusts near {blow_gust:.0f} km/h"
+             if isinstance(blow_gust, (int, float)) else "Blowing snow possible"),
+            "Strong wind can lift snow from the ground and make visibility drop quickly on roads.",
+            "Slow down, use low-beam lights and watch for sudden whiteout conditions.",
+            onset=times[0] if times else "", ends=end_at(min(23, max(0, len(times) - 1)), 6),
+            key="snow-blowing",
+        ))
+    has_winter_alert = any(a.category in ("snow", "ice") for a in out[snow_block_start:])
+    if not has_winter_alert and (sr.get("risk") in ("low", "moderate", "severe", "extreme")
+                                 or (sr.get("depth_now_cm") or 0) >= 1.0):
+        # Snow is already on the ground or briefly possible: still report it.
+        depth = sr.get("depth_now_cm") or 0
+        next_snow = float(sr.get("next_48h_cm") or 0.0)
+        if next_snow >= 0.1 or depth >= 1.0:
+            bits = []
+            if next_snow >= 0.1:
+                bits.append(f"{next_snow:.1f} cm expected in 48 h")
+            if depth >= 1.0:
+                bits.append(f"depth {depth:.0f} cm")
+            out.append(_mk(
+                "Snow Report", "snow", "minor", " · ".join(bits),
+                "Snow is forecast or lying on the ground near this place.",
+                "Check the Snow report on the Outdoors page and watch for icy patches.",
+                onset=times[0] if times else "", ends=end_at(min(23, max(0, len(times) - 1)), 6),
+                key="snow-report",
+            ))
 
     # --- fog ----------------------------------------------------------
     vis_vals = [v for v in vis if isinstance(v, (int, float))]
@@ -655,6 +801,78 @@ def derive_health_alerts(air: dict | None, allergens: list | None = None) -> lis
                             f"Pollen count is {top:.0f} grains/m3. Dry, windy weather raises it.",
                             "Keep windows closed in the morning. Shower after time outside."))
     return out
+
+
+POLLEN_NAMES = {
+    "grass_pollen": "Grass", "birch_pollen": "Birch", "alder_pollen": "Alder",
+    "olive_pollen": "Olive", "ragweed_pollen": "Ragweed", "mugwort_pollen": "Mugwort",
+}
+
+
+def thunderstorm_asthma_risk(weather: dict | None, air: dict | None,
+                             allergens: list | None = None) -> dict | None:
+    """Pollen plus forecast thunderstorms: thunderstorm asthma risk."""
+    if not weather or not isinstance(air, dict) or air.get("unavailable") or air.get("stale"):
+        return None
+    cur_air = air.get("current") or {}
+    allowed = None if allergens is None else {str(k) for k in allergens}
+    pollens = {k: cur_air.get(k) for k in POLLEN_FIELDS
+               if isinstance(cur_air.get(k), (int, float))
+               and (allowed is None or k in allowed)}
+    if not pollens:
+        return None
+    label, top = max(pollens.items(), key=lambda kv: kv[1])
+    if top < 15:
+        return None
+    hourly = weather.get("hourly") or {}
+    times = hourly.get("time") or []
+    code = hourly.get("code") or []
+    cape = hourly.get("cape") or []
+    precip = hourly.get("precip") or []
+    storm_i = None
+    storm_hard = False
+    for i in range(min(24, len(times))):
+        c = code[i] if i < len(code) else None
+        cap = cape[i] if i < len(cape) else None
+        rain = precip[i] if i < len(precip) else None
+        thunder = isinstance(c, (int, float)) and c >= 95
+        unstable = (isinstance(cap, (int, float)) and cap >= 800
+                    and isinstance(rain, (int, float)) and rain >= 0.1)
+        if thunder or unstable:
+            storm_i = i
+            storm_hard = thunder or (isinstance(cap, (int, float)) and cap >= 1000)
+            break
+    if storm_i is None:
+        return None
+    high = bool(top >= 50 and storm_hard)
+    onset = str(times[storm_i]) if storm_i < len(times) else ""
+    hhmm = onset[11:16] if len(onset) >= 16 else ""
+    headline = f"{POLLEN_NAMES.get(label, label)} pollen {top:.0f} with thunderstorms"
+    if hhmm:
+        headline += f" from {hhmm}"
+    return {"risk": "high" if high else "moderate", "pollen": top,
+            "pollen_name": POLLEN_NAMES.get(label, label), "onset": onset,
+            "storm_index": storm_i, "headline": headline}
+
+
+def derive_asthma_alerts(weather: dict | None, air: dict | None,
+                         allergens: list | None = None) -> list[Alert]:
+    info = thunderstorm_asthma_risk(weather, air, allergens=allergens)
+    if not info:
+        return []
+    times = ((weather or {}).get("hourly") or {}).get("time") or []
+    end_i = min(len(times) - 1, int(info.get("storm_index") or 0) + 4) if times else 0
+    ends = str(times[end_i]) if 0 <= end_i < len(times) else ""
+    return [_mk(
+        "Thunderstorm Asthma Alert", "asthma",
+        "severe" if info["risk"] == "high" else "moderate",
+        info["headline"],
+        ("Thunderstorms can burst pollen grains into the air and push them to ground level. "
+         "People with asthma or hay fever can have sudden breathing problems."),
+        ("Stay indoors with windows closed before and during the storm. Keep your reliever "
+         "inhaler near you, follow your asthma action plan and seek help for breathing trouble."),
+        onset=info["onset"], ends=ends, key="asthma",
+    )]
 
 
 # ------------------------------------------------------------------ custom rules
@@ -984,7 +1202,10 @@ def build_alerts(weather: dict | None, place: dict, nws: list | None = None,
                  eccc: list | None = None, air: dict | None = None,
                  settings=None, regional: list | None = None,
                  lightning: dict | None = None, space: dict | None = None,
-                 station: dict | None = None, extra_alerts: list | None = None) -> list[Alert]:
+                 station: dict | None = None, extra_alerts: list | None = None,
+                 river: dict | None = None, tides: dict | None = None,
+                 cyclones: dict | None = None, smoke: dict | None = None,
+                 solar: dict | None = None) -> list[Alert]:
     alerts: list[Alert] = []
     for raw in nws or []:
         try:
@@ -1032,6 +1253,7 @@ def build_alerts(weather: dict | None, place: dict, nws: list | None = None,
         try:
             allergens = settings.get("allergens") if settings is not None else None
             alerts.extend(derive_health_alerts(air, allergens=allergens))
+            alerts.extend(derive_asthma_alerts(weather, air, allergens=allergens))
         except Exception:
             pass
     if isinstance(lightning, dict):
@@ -1048,6 +1270,60 @@ def build_alerts(weather: dict | None, place: dict, nws: list | None = None,
         try:
             from . import space as space_mod
             for raw in space_mod.derive_alerts(space, place):
+                alerts.append(from_plain_alert(raw, place))
+        except Exception:
+            pass
+    river_cfg = (settings.get("river", {}) if settings is not None else {}) or {}
+    coast_cfg = (settings.get("coast", {}) if settings is not None else {}) or {}
+    smoke_cfg = (settings.get("smoke", {}) if settings is not None else {}) or {}
+    garden_cfg = (settings.get("garden", {}) if settings is not None else {}) or {}
+    solar_cfg = (settings.get("solar", {}) if settings is not None else {}) or {}
+    if isinstance(river, dict):
+        try:
+            from . import river as river_mod
+            for raw in river_mod.derive_alerts(river, place,
+                                               rise_m=float(river_cfg.get("rise_m", 0.5) or 0.5)):
+                alerts.append(from_plain_alert(raw, place))
+        except Exception:
+            pass
+    if isinstance(tides, dict):
+        try:
+            from . import tides as tides_mod
+            for raw in tides_mod.derive_alerts(tides, place):
+                alerts.append(from_plain_alert(raw, place))
+        except Exception:
+            pass
+    if isinstance(cyclones, dict):
+        try:
+            from . import cyclones as cyclones_mod
+            for raw in cyclones_mod.derive_alerts(cyclones, place):
+                alerts.append(from_plain_alert(raw, place))
+        except Exception:
+            pass
+    if isinstance(smoke, dict):
+        try:
+            from . import smoke as smoke_mod
+            for raw in smoke_mod.derive_alerts(
+                    smoke, place, pm25_limit=float(smoke_cfg.get("pm25_limit", 35) or 35)):
+                alerts.append(from_plain_alert(raw, place))
+        except Exception:
+            pass
+    if weather:
+        try:
+            from . import garden as garden_mod
+            garden_data = garden_mod.analyze(
+                weather, soil_min_pct=float(garden_cfg.get("soil_min_pct", 15) or 15))
+            for raw in garden_mod.derive_alerts(
+                    garden_data, place,
+                    soil_min_pct=float(garden_cfg.get("soil_min_pct", 15) or 15)):
+                alerts.append(from_plain_alert(raw, place))
+        except Exception:
+            pass
+    if isinstance(solar, dict) and solar_cfg.get("enabled", True):
+        try:
+            from . import solar as solar_mod
+            for raw in solar_mod.derive_alerts(
+                    solar, place, low_kwh=float(solar_cfg.get("low_kwh", 1.0) or 0.0)):
                 alerts.append(from_plain_alert(raw, place))
         except Exception:
             pass
@@ -1147,7 +1423,45 @@ def filter_for_notifications(alerts: list[Alert], settings) -> list[Alert]:
     fresh = [a for a in alerts if notification_reason(a, state) == "sent"]
     if state["snoozed"] or not state["enabled"]:
         return []
-    return [a for a in fresh if not settings.was_seen(a.signature())]
+    return [a for a in fresh if not settings.was_seen(a.signature())
+            and not settings.was_acknowledged(a.signature())]
+
+
+def should_ack(alert: Alert, settings=None) -> bool:
+    """True when an alert asks for an acknowledgement button."""
+    if getattr(alert, "rank", 0) < 2:
+        return False
+    if settings is None:
+        return True
+    cfg = settings.get("alert_ack", {}) or {}
+    return bool(cfg.get("enabled", True))
+
+
+def ack_repeat_interval(settings) -> float:
+    cfg = (settings.get("alert_ack", {}) if settings is not None else {}) or {}
+    try:
+        minutes = int(cfg.get("repeat_minutes", 5) or 5)
+    except (TypeError, ValueError):
+        minutes = 5
+    return max(30.0, minutes * 60.0)
+
+
+def ack_repeat_due(settings, now: float, last_sent: float, repeats: int,
+                   rank: int) -> bool:
+    """Pure decision helper for repeating an unacknowledged alert."""
+    if rank < 2:
+        return False
+    cfg = (settings.get("alert_ack", {}) if settings is not None else {}) or {}
+    if not cfg.get("enabled", True):
+        return False
+    try:
+        max_repeats = int(cfg.get("max_repeats", 0) or 0)
+    except (TypeError, ValueError):
+        max_repeats = 0
+    # Zero means repeat until the alert is acknowledged or no longer active.
+    if max_repeats > 0 and int(repeats or 0) >= max_repeats:
+        return False
+    return float(now) - float(last_sent or 0) >= ack_repeat_interval(settings)
 
 
 def explain_notifications(alerts: list[Alert], settings, cooldowns: dict | None = None) -> list[dict]:
@@ -1156,7 +1470,8 @@ def explain_notifications(alerts: list[Alert], settings, cooldowns: dict | None 
     out = []
     for alert in alerts:
         reason = notification_reason(alert, state)
-        if reason == "sent" and settings.was_seen(alert.signature()):
+        if reason == "sent" and (settings.was_seen(alert.signature())
+                                  or settings.was_acknowledged(alert.signature())):
             reason = "seen"
         out.append({"alert": alert, "reason": reason, "sent": reason == "sent"})
     return out

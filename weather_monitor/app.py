@@ -10,12 +10,13 @@ import tkinter as tk
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
-from . import (api, automation, commands, config, diagnostics, diary, events, i18n,
-               lightning, official, phoneview, space, station, stations, theme, toasts, tray,
-               updater, voice)
-from .alerts import (build_alerts, diff_forecast, event_alerts, explain_notifications,
-                     filter_for_notifications, forecast_change_alerts, forecast_snapshot,
-                     in_quiet_hours, merge_forecast_changes)
+from . import (alert_tracking, api, automation, commands, config, cyclones, diagnostics,
+               diary, events, i18n, lightning, official, phoneview, river, smoke, snow,
+               solar, space, station, stations, theme, tides, toasts, tray, updater, voice)
+from .alerts import (ack_repeat_due, build_alerts, diff_forecast, event_alerts,
+                     explain_notifications, filter_for_notifications,
+                     forecast_change_alerts, forecast_snapshot, in_quiet_hours,
+                     merge_forecast_changes, should_ack)
 from .mini import MiniWindow
 from .sounds import player as sound_player, probe_duration, resolve_sound
 from .store import (JsonCache, Settings, append_history, append_notification_log)
@@ -33,6 +34,7 @@ NAV = (
     ("dashboard", "nav.dashboard", "dashboard"),
     ("radar", "nav.radar", "radar"),
     ("forecast", "nav.forecast", "forecast"),
+    ("outdoors", "nav.outdoors", "sun"),
     ("health", "nav.health", "shield"),
     ("alerts", "nav.alerts", "alerts"),
     ("places", "nav.places", "pin"),
@@ -278,6 +280,8 @@ class WeatherApp(tk.Tk):
             self.last_update = float(cached.get("saved", 0))
         self.air_cache = JsonCache(config.AIR_CACHE)
         self._previous_alerts = []
+        self._alert_records = {}
+        self._ack_reminders: dict[str, dict] = {}
         state = self._read_alert_state()
         active_key = self.settings.place_key(self.settings.place)
         if state.get("place_key") == active_key:
@@ -285,6 +289,8 @@ class WeatherApp(tk.Tk):
             if last and time.time() - last > 120:
                 self._away_since = last
             self._previous_alerts = state.get("alerts") or []
+            if isinstance(state.get("records"), dict):
+                self._alert_records = state["records"]
 
         self.protocol("WM_DELETE_WINDOW", self.request_close)
         self.bind("<F5>", lambda e: self.request_refresh())
@@ -460,6 +466,9 @@ class WeatherApp(tk.Tk):
         self.weather = None
         self.alerts = []
         self.place_data = {}
+        self._previous_alerts = []
+        self._alert_records = {}
+        self._ack_reminders.clear()
         self.official_coverage = None
         self.confidence = None
         self.climate = None
@@ -509,6 +518,7 @@ class WeatherApp(tk.Tk):
         from .ui.dashboard import DashboardPage
         from .ui.forecast_view import ForecastPage
         from .ui.health_view import HealthPage
+        from .ui.outdoors_view import OutdoorsPage
         from .ui.places_view import PlacesPage
         from .ui.plans_view import PlansPage
         from .ui.radar_view import RadarPage
@@ -518,6 +528,7 @@ class WeatherApp(tk.Tk):
             "dashboard": DashboardPage,
             "radar": RadarPage,
             "forecast": ForecastPage,
+            "outdoors": OutdoorsPage,
             "health": HealthPage,
             "alerts": AlertsPage,
             "places": PlacesPage,
@@ -657,7 +668,20 @@ class WeatherApp(tk.Tk):
         return {"weather": None, "nws": [], "gdacs": [], "spc": None,
                 "eccc": [], "regional": [], "coverage": None,
                 "air": None, "marine": None, "confidence": None,
-                "lightning": None, "space": None}
+                "lightning": None, "space": None, "river": None, "tides": None,
+                "cyclones": None, "smoke": None, "solar": None,
+                "failed_feeds": []}
+
+    @staticmethod
+    def _fetch_alert_feed(name: str, *args):
+        """Call an official alert fetch and let it raise when the feed is down."""
+        fn = getattr(api, name)
+        try:
+            return fn(*args, raise_errors=True)
+        except TypeError as exc:
+            if "raise_errors" not in str(exc):
+                raise
+            return fn(*args)
 
     def _read_alert_state(self) -> dict:
         try:
@@ -667,17 +691,15 @@ class WeatherApp(tk.Tk):
             return {}
 
     def _write_alert_state(self, alerts: list) -> None:
-        rows = []
-        for alert in alerts:
-            rows.append({
-                "id": alert.signature(), "title": alert.title,
-                "severity": alert.severity, "source": alert.source,
-                "place": alert.place or "", "category": alert.category,
-                "derived": bool(alert.derived),
-            })
+        rows = [alert_tracking.alert_row(alert) for alert in alerts]
+        records = getattr(self, "_alert_records", None)
+        if not isinstance(records, dict):
+            records = {}
+        if len(records) > 100:
+            records = dict(list(records.items())[-100:])
         payload = {"last_check": int(time.time()),
                    "place_key": self.settings.place_key(self.settings.place),
-                   "alerts": rows}
+                   "alerts": rows, "records": records}
         try:
             tmp = config.ALERT_STATE.with_suffix(".tmp")
             tmp.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
@@ -693,22 +715,28 @@ class WeatherApp(tk.Tk):
         except Exception as exc:
             error = str(exc)
             diagnostics.log("weather_error", error=error)
+        failed_feeds = []
         try:
-            item["nws"] = api.fetch_nws_alerts(place["lat"], place["lon"])
+            item["nws"] = self._fetch_alert_feed("fetch_nws_alerts", place["lat"], place["lon"])
         except Exception:
             item["nws"] = []
+            failed_feeds.append("National Weather Service")
         try:
-            item["gdacs"] = api.fetch_gdacs_alerts(place["lat"], place["lon"], 600)
+            item["gdacs"] = self._fetch_alert_feed("fetch_gdacs_alerts", place["lat"],
+                                                    place["lon"], 600)
         except Exception:
             item["gdacs"] = []
+            failed_feeds.append("GDACS (worldwide)")
         try:
             item["spc"] = api.fetch_spc(place["lat"], place["lon"])
         except Exception:
             item["spc"] = None
         try:
-            item["eccc"] = api.fetch_eccc_alerts(place["lat"], place["lon"])
+            item["eccc"] = self._fetch_alert_feed("fetch_eccc_alerts", place["lat"], place["lon"])
         except Exception:
             item["eccc"] = []
+            failed_feeds.append("Environment Canada")
+        item["failed_feeds"] = failed_feeds
         try:
             item["regional"] = official.fetch_for_place(place)
             item["coverage"] = official.coverage(place)
@@ -756,6 +784,39 @@ class WeatherApp(tk.Tk):
                 item["space"] = space.fetch_space(place["lat"], place["lon"])
             except Exception:
                 item["space"] = None
+        lat, lon = float(place["lat"]), float(place["lon"])
+        river_cfg = self.settings.get("river", {}) or {}
+        try:
+            item["river"] = river.fetch_river(
+                lat, lon, radius_km=float(river_cfg.get("radius_km", 80) or 80))
+        except Exception:
+            item["river"] = None
+        coast_cfg = self.settings.get("coast", {}) or {}
+        try:
+            item["tides"] = tides.fetch_tides(
+                lat, lon, threshold_m=float(coast_cfg.get("threshold_m", 0.3) or 0.3))
+        except Exception:
+            item["tides"] = None
+        try:
+            item["cyclones"] = cyclones.fetch_cyclones(lat, lon)
+        except Exception:
+            item["cyclones"] = None
+        if self.settings.place_key(place) == active_key:
+            try:
+                item["smoke"] = smoke.fetch_smoke(lat, lon, air=item.get("air"),
+                                                  weather=item.get("weather"))
+            except Exception:
+                item["smoke"] = None
+            solar_cfg = self.settings.get("solar", {}) or {}
+            if solar_cfg.get("enabled", True):
+                try:
+                    item["solar"] = solar.fetch_solar(
+                        lat, lon, tilt=float(solar_cfg.get("tilt", 30) or 30),
+                        azimuth=float(solar_cfg.get("azimuth", 180) or 180),
+                        kwp=float(solar_cfg.get("kwp", 1.0) or 1.0),
+                        performance=float(solar_cfg.get("performance", 0.85) or 0.85))
+                except Exception:
+                    item["solar"] = None
         try:
             item["lightning"] = lightning.fetch_lightning(place["lat"], place["lon"])
         except Exception:
@@ -792,6 +853,8 @@ class WeatherApp(tk.Tk):
                         self._on_delivery_result(payload)
                     elif kind == "observed":
                         self._on_observed(payload)
+                    elif kind == "call" and callable(payload):
+                        payload()
                 except Exception:
                     continue
         finally:
@@ -875,10 +938,12 @@ class WeatherApp(tk.Tk):
         stored_changes = dict(self.settings.get("forecast_changes", {}) or {})
         places_by_key = {}
         today_cache = {}
+        failed_sources: set[str] = set()
         for place in places:
             key = self.settings.place_key(place)
             places_by_key[key] = place
             item = items.get(key) or {}
+            failed_sources.update(str(src) for src in (item.get("failed_feeds") or []) if src)
             place_weather = weather if key == active_key else item.get("weather")
             if isinstance(place_weather, dict) and place_weather.get("utc_offset") is not None:
                 try:
@@ -896,6 +961,11 @@ class WeatherApp(tk.Tk):
                 "coverage": item.get("coverage") or official.coverage(place),
                 "lightning": item.get("lightning"),
                 "space": item.get("space"),
+                "river": item.get("river"),
+                "tides": item.get("tides"),
+                "cyclones": item.get("cyclones"),
+                "smoke": item.get("smoke"),
+                "solar": item.get("solar"),
                 "station": self.station_data if is_active else None,
             }
             extra_alerts = []
@@ -934,7 +1004,9 @@ class WeatherApp(tk.Tk):
                     settings=self.settings, regional=item.get("regional"),
                     lightning=item.get("lightning"), space=item.get("space"),
                     station=self.station_data if is_active else None,
-                    extra_alerts=extra_alerts)
+                    extra_alerts=extra_alerts, river=item.get("river"),
+                    tides=item.get("tides"), cyclones=item.get("cyclones"),
+                    smoke=item.get("smoke"), solar=item.get("solar"))
             except Exception:
                 found = []
             for alert in found:
@@ -960,12 +1032,39 @@ class WeatherApp(tk.Tk):
         except Exception:
             pass
         alerts.sort(key=lambda a: (-a.rank, (a.place or ""), a.title.lower()))
+        previous_rows = [dict(row) for row in (self._previous_alerts or [])
+                         if isinstance(row, dict)]
+        update_events = []
+        ended_records = []
+        try:
+            update_events = alert_tracking.diff_previous(
+                previous_rows, alerts, last_check=self.last_check_at, now=now,
+                ignore_sources=failed_sources)
+            renames = {
+                str(event.get("sig")): str(event.get("renamed_from"))
+                for event in update_events
+                if event.get("kind") == "updated" and event.get("renamed_from")
+            }
+            previous_sigs = {str(row.get("id")) for row in previous_rows if row.get("id")}
+            weather_by_place = {k: (data or {}).get("weather")
+                                for k, data in self.place_data.items()}
+            station_by_place = {active_key: self.station_data}
+            self._alert_records, ended_records = alert_tracking.update_records(
+                getattr(self, "_alert_records", None), alerts, weather=self.weather,
+                station=self.station_data, now=now, previous_sigs=previous_sigs,
+                skip_ended=bool(away), ignore_sources=failed_sources, renames=renames,
+                weather_by_place=weather_by_place, station_by_place=station_by_place)
+        except Exception:
+            if not isinstance(getattr(self, "_alert_records", None), dict):
+                self._alert_records = {}
         new_sigs = {alert.signature() for alert in alerts}
         if away and gap_seconds <= 7 * 86400:
             missed_rows = []
-            for prev in self._previous_alerts or []:
+            for prev in previous_rows:
                 pid = str(prev.get("id") or "")
                 if not pid or pid in new_sigs:
+                    continue
+                if str(prev.get("source") or "") in failed_sources:
                     continue
                 missed_rows.append({
                     "t": int(now), "id": pid, "title": prev.get("title") or "Alert",
@@ -979,12 +1078,7 @@ class WeatherApp(tk.Tk):
         self.alerts = alerts
         self.settings.set("place_utc_offsets", offsets)
         self.settings.save()
-        self._previous_alerts = [{
-            "id": alert.signature(), "title": alert.title,
-            "severity": alert.severity, "source": alert.source,
-            "place": alert.place or "", "category": alert.category,
-            "derived": bool(alert.derived),
-        } for alert in alerts]
+        self._previous_alerts = [alert_tracking.alert_row(alert) for alert in alerts]
         self.last_check_at = now
         self._write_alert_state(alerts)
         try:
@@ -1003,6 +1097,7 @@ class WeatherApp(tk.Tk):
         self._update_status_ui()
         self._broadcast()
         self._handle_notifications()
+        self._handle_tracking_notices(update_events, ended_records, away=bool(away))
         self._trigger_automation(alerts)
         if self._force_refresh:
             # The PC woke while an old request was still in flight. Check once
@@ -1030,6 +1125,7 @@ class WeatherApp(tk.Tk):
             "gust": (fmt_speed(cur.get("gust"), wind_unit) + " " + speed_unit_label(wind_unit)
                      if cur.get("gust") is not None else ""),
             "updated": updated,
+            "snow": snow.brief_text(self.weather),
         }
         rows = [{"title": a.title, "severity": a.severity, "source": a.source,
                  "headline": a.headline, "place": a.place or "", "category": a.category}
@@ -1197,6 +1293,15 @@ class WeatherApp(tk.Tk):
         if not self.settings.has_place:
             return False
         return cached.get("place") == self.settings.place_key(self.settings.place)
+
+    def post_ui(self, callback):
+        """Queue a callback for the Tk main thread. Safe to call from a worker."""
+        if getattr(self, "_closing", False):
+            return
+        try:
+            self.queue.put(("call", 0, callback))
+        except Exception:
+            pass
 
     def _broadcast(self):
         if self.shell is None:
@@ -1370,6 +1475,227 @@ class WeatherApp(tk.Tk):
             title = i18n.t("alerts.delayed_prefix", title=title)
         return title[:190], body[:360], top.severity
 
+    # ------------------------------------------------------------------ acknowledgements
+    def is_acknowledged(self, alert) -> bool:
+        try:
+            return bool(alert is not None and self.settings.was_acknowledged(alert.signature()))
+        except Exception:
+            return False
+
+    def acknowledge_alert(self, alert_or_sig) -> bool:
+        """Acknowledge one alert or an ``ack:`` command from a toast button."""
+        import urllib.parse as _urlparse
+        if isinstance(alert_or_sig, str):
+            raw = alert_or_sig[4:] if alert_or_sig.startswith("ack:") else alert_or_sig
+            sigs = [_urlparse.unquote(part).strip() for part in raw.split(",")]
+            sigs = [sig for sig in sigs if sig]
+        elif alert_or_sig is not None:
+            sigs = [alert_or_sig.signature()]
+        else:
+            sigs = []
+        if not sigs:
+            return False
+        reminders = getattr(self, "_ack_reminders", None)
+        if not isinstance(reminders, dict):
+            reminders = self._ack_reminders = {}
+        for sig in sigs:
+            try:
+                self.settings.mark_acknowledged(sig)
+            except Exception:
+                pass
+            self._pending_toasts.pop(sig, None)
+            reminders.pop(sig, None)
+            self._failed_until.pop(sig, None)
+            self._failed_errors.pop(sig, None)
+        self.settings.save()
+        active = list(getattr(self, "alerts", None) or [])
+        still_waiting = any(not self.settings.was_acknowledged(alert.signature())
+                            for alert in active if should_ack(alert, self.settings))
+        if not still_waiting:
+            self.sound_player_stop()
+        self._schedule_retry()
+        self._log_notification_decisions(set(), pending=set(self._pending_toasts))
+        self._broadcast()
+        return True
+
+    def _tracking_notice_allowed(self, severity, category, source="", derived=False,
+                                 now: float | None = None) -> bool:
+        """Apply the normal notification limits to update, cancel and recap notices."""
+        now = time.time() if now is None else float(now)
+        if self.shell is None:
+            return False
+        if not self.settings.get("notifications", True):
+            return False
+        if float(self.settings.get("snooze_until", 0) or 0) > now:
+            return False
+        rank = theme.SEVERITY_RANK.get(str(severity or "moderate").lower(), 1)
+        floor = theme.SEVERITY_RANK.get(
+            str(self.settings.get("notify_min_severity", "minor") or "minor").lower(), 0)
+        if rank < floor:
+            return False
+        types = self.settings.get("notify_types", {}) or {}
+        if not types.get(category, True):
+            return False
+        mutes = self.settings.get("mutes", {}) or {}
+        if str(mutes.get(category) or "") >= date.today().isoformat():
+            return False
+        if derived and not self.settings.get("notify_derived", True):
+            return False
+        if not derived and not self.settings.get("notify_official", True):
+            return False
+        if in_quiet_hours(self.settings):
+            allow = bool((self.settings.get("quiet_hours", {}) or {}).get("allow_extreme", True))
+            if not (allow and rank >= 3):
+                return False
+        return True
+
+    def _handle_tracking_notices(self, update_events, ended_records,
+                                 away: bool = False) -> None:
+        """Send update, cancellation and all-clear notices after a check."""
+        now = time.time()
+        if away or self.shell is None or not self.settings.get("notifications", True):
+            return
+        if float(self.settings.get("snooze_until", 0) or 0) > now:
+            return
+        notices = []
+        history_rows = []
+        if self.settings.get("alert_updates", True):
+            for event in update_events or []:
+                if not isinstance(event, dict):
+                    continue
+                sig = str(event.get("sig") or "")
+                before = event.get("before") or {}
+                after = event.get("after") or {}
+                if event.get("kind") == "updated":
+                    title, body, severity = alert_tracking.update_message(event)
+                    tag = "update"
+                elif event.get("kind") == "canceled":
+                    title, body, severity = alert_tracking.cancel_message(event)
+                    tag = "cancel"
+                else:
+                    continue
+                src = after if after else before
+                category = src.get("category") or "other"
+                if not self._tracking_notice_allowed(severity, category,
+                                                     src.get("source") or "", False, now):
+                    continue
+                notices.append((title, body, severity))
+                history_rows.append({
+                    "t": int(now), "id": f"{tag}:{sig}", "title": title,
+                    "severity": severity, "source": src.get("source") or "",
+                    "place": src.get("place") or "", "category": category,
+                    tag: True,
+                })
+        if self.settings.get("all_clear", True):
+            for record in ended_records or []:
+                if not isinstance(record, dict) or not alert_tracking.should_recap(record):
+                    continue
+                category = record.get("category") or "other"
+                if not self._tracking_notice_allowed(
+                        record.get("severity") or "severe", category,
+                        record.get("source") or "", bool(record.get("derived")), now):
+                    continue
+                title, body, severity = alert_tracking.recap_message(record, self.settings)
+                notices.append((title, body, "minor" if str(severity) != "extreme" else "moderate"))
+                history_rows.append({
+                    "t": int(now),
+                    "id": f"recap:{record.get('title') or ''}:{record.get('last_seen') or ''}",
+                    "title": title, "severity": str(record.get("severity") or "severe"),
+                    "source": record.get("source") or "", "place": record.get("place") or "",
+                    "category": category, "recap": True,
+                })
+        if not notices:
+            return
+        if history_rows:
+            try:
+                append_history(history_rows)
+            except Exception:
+                pass
+
+        def work():
+            for title, body, severity in notices[:4]:
+                try:
+                    toasts.show_toast(title, body, severity=severity, link="wam://alerts")
+                except TypeError:
+                    try:
+                        toasts.show_toast(title, body)
+                    except Exception:
+                        pass
+                except Exception:
+                    pass
+
+        try:
+            threading.Thread(target=work, daemon=True).start()
+        except Exception:
+            pass
+
+    def _maybe_ack_reminders(self, now: float | None = None) -> None:
+        """Repeat unacknowledged severe or extreme alerts."""
+        now = time.time() if now is None else float(now)
+        if self.shell is None or self.paused:
+            return
+        if not self.settings.get("notifications", True):
+            return
+        if float(self.settings.get("snooze_until", 0) or 0) > now:
+            return
+        quiet = in_quiet_hours(self.settings)
+        quiet_allow = bool((self.settings.get("quiet_hours", {}) or {}).get("allow_extreme", True))
+        if quiet and not quiet_allow:
+            return
+        if not getattr(self, "alerts", None):
+            reminders = getattr(self, "_ack_reminders", None)
+            if isinstance(reminders, dict):
+                reminders.clear()
+            return
+        reminders = getattr(self, "_ack_reminders", None)
+        if not isinstance(reminders, dict):
+            reminders = self._ack_reminders = {}
+        active = {alert.signature(): alert for alert in self.alerts}
+        for sig in list(reminders):
+            alert = active.get(sig)
+            if alert is None or not should_ack(alert, self.settings) \
+                    or self.settings.was_acknowledged(sig):
+                reminders.pop(sig, None)
+        due = []
+        for sig, alert in active.items():
+            if not should_ack(alert, self.settings) or self.settings.was_acknowledged(sig):
+                continue
+            if sig in self._pending_toasts:
+                continue
+            if float(self._failed_until.get(sig, 0) or 0) > now:
+                continue
+            if quiet and alert.rank < 3:
+                continue
+            rem = reminders.get(sig)
+            if not rem:
+                # Resume repeats after a restart when the alert was delivered before.
+                if self.settings.was_seen(sig):
+                    rem = reminders[sig] = {"last": now, "count": 0}
+                else:
+                    continue
+            if ack_repeat_due(self.settings, now, rem.get("last", 0),
+                              rem.get("count", 0), alert.rank):
+                due.append(sig)
+        room = max(0, 3 - len(self._pending_toasts))
+        due = due[:room]
+        if not due:
+            return
+        top = active.get(due[0])
+        try:
+            if self.overlay is not None and self.overlay.winfo_exists() and top is not None:
+                self.overlay.show(top, on_click=lambda a=top: self.go_to("alerts"))
+            toasts.flash_window(self.winfo_id())
+        except Exception:
+            pass
+        quiet = in_quiet_hours(self.settings)
+        if top is not None and self._sound_allowed(top) and (not quiet or top.rank >= 3):
+            self.play_alert_sound(top.sound)
+        for sig in due:
+            self._pending_toasts[sig] = {"alert": active[sig], "tries": 0,
+                                         "next_at": 0.0, "sending": False,
+                                         "reminder": True}
+        self._send_group(due)
+
     def _handle_notifications(self):
         if self.shell is None:
             self._pending_toasts.clear()
@@ -1387,6 +1713,11 @@ class WeatherApp(tk.Tk):
         for sig in list(self._pending_toasts):
             if sig not in active:
                 self._pending_toasts.pop(sig, None)
+        reminders = getattr(self, "_ack_reminders", None)
+        if isinstance(reminders, dict):
+            for sig in list(reminders):
+                if sig not in active or self.settings.was_acknowledged(sig):
+                    reminders.pop(sig, None)
         candidates = filter_for_notifications(self.alerts, self.settings)
         fresh = []
         for alert in candidates:
@@ -1441,6 +1772,12 @@ class WeatherApp(tk.Tk):
         alerts = [entry["alert"] for _sig, entry in entries]
         delayed = any(bool(a.extra.get("delayed")) for a in alerts)
         title, body, severity = self._toast_payload(alerts, delayed=delayed)
+        reminder = any(bool(entry.get("reminder")) for _sig, entry in entries)
+        if reminder:
+            title = i18n.t("alerts.reminder_prefix", title=title)[:190]
+        ack_ids = [alert.signature() for alert in alerts
+                   if should_ack(alert, self.settings)
+                   and not self.settings.was_acknowledged(alert.signature())]
         tries = {}
         for sig, entry in entries:
             entry["tries"] = int(entry.get("tries") or 0) + 1
@@ -1451,7 +1788,15 @@ class WeatherApp(tk.Tk):
 
         def work():
             try:
-                ok, detail = toasts.show_alert_toast(title, body, severity)
+                if ack_ids:
+                    try:
+                        ok, detail = toasts.show_alert_toast(title, body, severity,
+                                                             ack_ids=ack_ids)
+                    except TypeError:
+                        # Older wrappers and test doubles take only 3 arguments.
+                        ok, detail = toasts.show_alert_toast(title, body, severity)
+                else:
+                    ok, detail = toasts.show_alert_toast(title, body, severity)
             except Exception as exc:
                 ok, detail = False, str(exc)
             self.queue.put(("delivery", 0, {
@@ -1513,14 +1858,29 @@ class WeatherApp(tk.Tk):
             previous_cooldowns = dict(self.settings.get("alert_cooldowns", {}) or {})
             cooldowns = dict(previous_cooldowns)
             rows = []
+            notified_changed = False
             for sig in sigs:
                 entry = self._pending_toasts.pop(sig, None)
                 if entry is None:
                     continue
                 alert = entry["alert"]
-                self.settings.mark_seen(sig)
                 self._failed_until.pop(sig, None)
                 self._failed_errors.pop(sig, None)
+                if entry.get("reminder"):
+                    rem = self._ack_reminders.setdefault(sig, {"last": now, "count": 0})
+                    rem["last"] = now
+                    rem["count"] = int(rem.get("count") or 0) + 1
+                    continue
+                self.settings.mark_seen(sig)
+                records = getattr(self, "_alert_records", None)
+                if isinstance(records, dict) and isinstance(records.get(sig), dict):
+                    records[sig]["notified"] = True
+                    notified_changed = True
+                if should_ack(alert, self.settings):
+                    rem = self._ack_reminders.get(sig) or {"last": now, "count": 0}
+                    rem["last"] = now
+                    rem["count"] = int(rem.get("count") or 0)
+                    self._ack_reminders[sig] = rem
                 key = f"{alert.extra.get('place_key', '')}|{alert.category}"
                 cooldowns[key] = int(now)
                 rows.append({
@@ -1532,6 +1892,12 @@ class WeatherApp(tk.Tk):
                 })
             self.settings.set("alert_cooldowns", cooldowns)
             self.settings.save()
+            writer = getattr(self, "_write_alert_state", None)
+            if notified_changed and callable(writer):
+                try:
+                    writer(getattr(self, "alerts", []) or [])
+                except Exception:
+                    pass
             append_history(rows)
             self._log_notification_decisions(
                 set(sigs), pending=set(self._pending_toasts),
@@ -1710,6 +2076,9 @@ class WeatherApp(tk.Tk):
         unit = self.settings.temp_unit()
         body = (f"High {fmt_temp(hi, unit)}°, low {fmt_temp(lo, unit)}° · "
                 f"rain {rain:.0f}% · {len(self.alerts)} alerts")
+        snow_note = snow.brief_text(self.weather)
+        if snow_note:
+            body += f" · {snow_note}"
         try:
             toasts.show_toast("Daily weather briefing", body,
                               link=self.alerts[0].link if self.alerts else config.GITHUB_URL or
@@ -1794,6 +2163,10 @@ class WeatherApp(tk.Tk):
     def _handle_command(self, kind: str):
         if kind == "quit":
             self.on_close()
+            return
+        if kind.startswith("ack:"):
+            self.show_main()
+            self.acknowledge_alert(kind)
             return
         if kind in ("open", "settings", "radar", "health", "alerts"):
             self.show_main()
@@ -1924,6 +2297,7 @@ class WeatherApp(tk.Tk):
                 self.ring.set(clamp(remaining / total, 0, 1), self._ring_text(remaining))
             self._update_clock()
             self._maybe_briefing()
+            self._maybe_ack_reminders(now)
             if remaining <= 0 and not self.busy and not self.paused and self.settings.has_place:
                 self.request_refresh(manual=False)
         except Exception as exc:
@@ -1974,7 +2348,9 @@ class WeatherApp(tk.Tk):
             self.status_chip.set(i18n.t("app.updating"), theme.ACCENT)
             self._show_spinner(True)
         elif self.status == "live":
-            self.status_chip.set(i18n.t("app.live"), theme.OK)
+            backup = bool((self.weather or {}).get("backup"))
+            self.status_chip.set(i18n.t("app.live") + (" · MET Norway" if backup else ""),
+                                 theme.WARN if backup else theme.OK)
             self._show_spinner(False)
         elif self.status == "offline":
             self.status_chip.set(i18n.t("app.offline"), theme.WARN)
@@ -2006,6 +2382,9 @@ class WeatherApp(tk.Tk):
         self.weather = None
         self.alerts = []
         self.place_data = {}
+        self._previous_alerts = []
+        self._alert_records = {}
+        self._ack_reminders.clear()
         self.official_coverage = None
         self.confidence = None
         self.climate = None
@@ -2133,7 +2512,10 @@ class WeatherApp(tk.Tk):
             return
         for job in jobs:
             try:
-                self.after_cancel(job)
+                # Cancel only the timer. Widget.after_cancel also deletes the
+                # callback command, which leaves a stale entry in the owning
+                # child widget and makes the later destroy fail.
+                self.tk.call("after", "cancel", job)
             except Exception:
                 pass
 

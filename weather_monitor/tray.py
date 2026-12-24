@@ -3,9 +3,12 @@ from __future__ import annotations
 
 import ctypes
 import ctypes.wintypes as wintypes
+import itertools
 import os
 import queue
 import threading
+
+_CLASS_IDS = itertools.count(1)
 
 WM_DESTROY = 0x0002
 WM_CLOSE = 0x0010
@@ -126,6 +129,8 @@ class TrayIcon:
                                           ctypes.c_size_t, ctypes.c_ssize_t]
         user32.DefWindowProcW.restype = ctypes.c_ssize_t
         user32.RegisterClassW.argtypes = [ctypes.POINTER(WNDCLASSW)]
+        user32.UnregisterClassW.argtypes = [ctypes.c_wchar_p, ctypes.c_void_p]
+        user32.UnregisterClassW.restype = ctypes.c_int
         user32.CreateWindowExW.argtypes = [ctypes.c_uint, ctypes.c_wchar_p, ctypes.c_wchar_p,
                                            ctypes.c_uint, ctypes.c_int, ctypes.c_int,
                                            ctypes.c_int, ctypes.c_int, ctypes.c_void_p,
@@ -157,7 +162,9 @@ class TrayIcon:
         shell32.Shell_NotifyIconW.restype = ctypes.c_int
 
         hinst = kernel32.GetModuleHandleW(None)
-        class_name = f"WAMTrayWindow{os.getpid()}"
+        # Each tray thread registers its own window class. A rebuilt tray must
+        # never reuse a class whose WNDPROC belonged to an earlier thread.
+        class_name = f"WAMTrayWindow{os.getpid()}_{next(_CLASS_IDS)}"
         self._proc = WNDPROC(self._wndproc)
         wc = WNDCLASSW()
         wc.lpfnWndProc = self._proc
@@ -174,6 +181,10 @@ class TrayIcon:
                                       None, hinst, None)
         self.hwnd = hwnd
         if not hwnd:
+            try:
+                user32.UnregisterClassW(ctypes.c_wchar_p(class_name), hinst)
+            except Exception:
+                pass
             self._ready.set()
             return
 
@@ -219,6 +230,12 @@ class TrayIcon:
                 pass
             try:
                 user32.DestroyWindow(hwnd)
+            except Exception:
+                pass
+            try:
+                # Release the class now that its window is gone, so the
+                # callback thunk is no longer referenced by Windows.
+                user32.UnregisterClassW(ctypes.c_wchar_p(class_name), hinst)
             except Exception:
                 pass
             self.hwnd = None

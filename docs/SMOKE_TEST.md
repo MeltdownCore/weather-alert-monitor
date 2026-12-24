@@ -187,7 +187,22 @@ Use an account in the Windows Administrators group.
    - Expected: the switch returns to off and the note says an administrator
      account is needed.
 
-## 12. Final checks
+## 12. Outdoors page and hazard timeline legend
+
+1. Open **Outdoors**.
+   - Expected: eight cards appear: Snow and ice report, River level watch, Tide and
+     coastal flood watch, Tropical cyclone tracker, Wildfire smoke watch, Soil and
+     garden watch, Solar output forecast, and Indoor comfort and windows.
+   - Expected: with no outdoor data yet, the cards show a clear waiting or no-data
+     message instead of an error. With data, each card shows values and a risk chip.
+2. Open **Dashboard** and look at the 48-hour hazard timeline.
+   - Expected: a legend table below the timeline shows the four color levels (Low,
+     Moderate, High, Extreme) with limits for each row that has data.
+   - Expected: change **Temperature** to °F and **Wind** to mph in Settings and reopen
+     the Dashboard. The limits in the legend table use the chosen units.
+   - Expected: when the timeline has no data, the table is hidden.
+
+## 13. Final checks
 
 - Run `python -m compileall -q weather_monitor` → exit code 0.
 - Run `python tools/check_130_features.py` → 0 failures.
@@ -196,5 +211,5 @@ Use an account in the Windows Administrators group.
 - Run `python tools/check_133_admin_start.py` → 0 failures.
 - Run `python tools/check_125_fixes.py` → 0 failures.
 - Start the built exe with `dist\WeatherAlertMonitor.exe --selftest` and confirm
-  `selftest.log` says `Weather Alert Monitor 1.4.2 selftest` and `done, 0 UI errors`.
+  `selftest.log` says `Weather Alert Monitor 1.5.0 selftest` and `done, 0 UI errors`.
 - Run `python tools/check_update_install.py` → all checks pass.

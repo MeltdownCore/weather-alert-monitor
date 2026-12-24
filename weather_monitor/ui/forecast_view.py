@@ -119,9 +119,10 @@ class ForecastPage(tk.Frame):
         stats = tk.Frame(self, bg=theme.BG, height=88)
         stats.grid(row=1, column=0, sticky="ew", pady=(0, 10))
         stats.grid_propagate(False)
-        for i in range(4):
+        for i in range(5):
             stats.grid_columnconfigure(i, weight=1, uniform="s")
         specs = (("s_rain", i18n.t("forecast.rain"), "radar", theme.ACCENT),
+                 ("s_snow", i18n.t("forecast.snow"), "snow", "#9ED0FF"),
                  ("s_uv", i18n.t("forecast.uv"), "sun", theme.WARN),
                  ("s_wind", i18n.t("forecast.max_wind"), "wind", "#5FD3C4"),
                  ("s_sun", i18n.t("forecast.daylight"), "sun", "#FFC857"))
@@ -197,6 +198,13 @@ class ForecastPage(tk.Frame):
             sunrise = sunset = "--:--"
         self.s_rain.value.config(text=f"{rain:.1f} mm" if rain is not None else "--")
         self.s_rain.sub.config(text=f"{prob:.0f}% chance" if prob is not None else "—")
+        snow_days = daily.get("snow_sum") or []
+        snow_today = snow_days[0] if len(snow_days) > 0 and isinstance(snow_days[0], (int, float)) else None
+        snow_tomorrow = snow_days[1] if len(snow_days) > 1 and isinstance(snow_days[1], (int, float)) else None
+        self.s_snow.value.config(text=f"{snow_today:.1f} cm" if snow_today is not None else "—")
+        self.s_snow.sub.config(
+            text=(f"{i18n.t('outdoors.solar_tomorrow')} {snow_tomorrow:.1f} cm"
+                  if snow_tomorrow is not None else "—"))
         uv_text, uv_color = theme.uv_label(uv)
         self.s_uv.value.config(text=f"{uv:.1f}" if uv is not None else "--", fg=uv_color)
         self.s_uv.sub.config(text=uv_text)

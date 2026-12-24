@@ -72,6 +72,8 @@ def _render_page(snapshot: dict) -> str:
             details.append(f"Wind {current.get('wind')}")
         if current.get("gust") not in (None, ""):
             details.append(f"Gusts {current.get('gust')}")
+        if current.get("snow") not in (None, ""):
+            details.append(str(current.get("snow")))
     else:
         temp_text, condition, updated = str(current), "", ""
     details_html = (f'<div class="details">{_escape(" · ".join(details))}</div>'

@@ -142,9 +142,20 @@ class HeroCard(GradientCard):
         if rain_note:
             self.create_text(32, baseline + 98, text=rain_note, anchor="w", tags="txt",
                              font=theme.font(8, "bold"), fill="#7FD3FF")
+        snow_note = ""
+        try:
+            from .. import snow as snow_mod
+            snow_note = snow_mod.brief_text(weather)
+        except Exception:
+            snow_note = ""
+        y_note = baseline + (116 if rain_note else 98)
+        if snow_note:
+            self.create_text(32, y_note, text=truncate(snow_note, 86), anchor="w", tags="txt",
+                             font=theme.font(8, "bold"), fill="#BFE3FF")
+            y_note += 18
         yesterday = self._yesterday_note(cur, unit)
         if yesterday:
-            self.create_text(32, baseline + (116 if rain_note else 98), text=yesterday,
+            self.create_text(32, y_note, text=yesterday,
                              anchor="w", tags="txt", font=theme.font(8), fill="#9FC0DE")
         if self.app.last_update:
             age = human_time_ago(time.time() - self.app.last_update)
@@ -468,6 +479,22 @@ class ForecastStrip(RoundCard):
 class HazardTimeline(RoundCard):
     """48-hour hazard timeline: rain, wind, temperature, UV, air and pollen."""
 
+    ROW_H = 13
+    ROW_GAP = 5
+    TOP = 4
+    # Limits for the timeline colors and the legend table. Each band is
+    # (first value, level), with level 0 = Low, 1 = Moderate, 2 = High, 3 = Extreme.
+    BANDS = {
+        "rain": [(0.2, 0), (1, 1), (5, 2), (10, 3)],
+        "rain_chance": [(50, 0), (70, 1)],
+        "wind": [(35, 0), (50, 1), (75, 2), (100, 3)],
+        "temp_hot": [(35, 2), (40, 3)],
+        "uv": [(6, 1), (8, 2), (11, 3)],
+        "air": [(100, 1), (150, 2), (200, 3)],
+        "pollen": [(50, 1), (200, 2)],
+    }
+    COLD_LIGHT = -15
+
     def __init__(self, master, app):
         super().__init__(master, radius=16, pad=12)
         self.app = app
@@ -481,6 +508,7 @@ class HazardTimeline(RoundCard):
                                 highlightthickness=0, bd=0)
         self.canvas.pack(fill="x", expand=True, pady=(4, 0))
         self.canvas.bind("<Configure>", lambda e: self._draw())
+        self.legend = tk.Frame(self.body, bg=self.fill)
         self._rows = []
         self._now_index = 0
         self._hours = 0
@@ -498,6 +526,9 @@ class HazardTimeline(RoundCard):
         self._hours = hours
         if hours == 0:
             self.note.config(text=i18n.t("hazard.no_data"))
+            self._rows = []
+            self._build_legend()
+            self.canvas.config(height=132)
             self._draw()
             return
         current_hour = str((weather.get("current") or {}).get("time") or times[0])[:13]
@@ -525,53 +556,157 @@ class HazardTimeline(RoundCard):
                 out.append(best)
             return out
 
-        def rain_color(v, i, prob=None):
-            if prob is not None and prob >= 50:
-                return theme.ACCENT if prob < 70 else theme.WARN
-            if v is None:
-                return None
-            if v >= 10:
-                return theme.EXTREME
-            if v >= 5:
-                return theme.SEVERE
-            if v >= 1:
-                return theme.WARN
-            if v >= 0.2:
-                return theme.ACCENT
-            return None
-
         precip = series("precip")
         prob = series("prob")
-        rain_vals = []
-        for i in range(hours):
-            p = prob[i]
-            rain_vals.append((precip[i], p))
-        rows = [
-            (i18n.t("hazard.rain"), rain_vals,
-             lambda pair: rain_color(pair[0], 0, pair[1])),
-        ]
-        rows.append((i18n.t("hazard.wind"), series("gust"),
-                     lambda v: (theme.EXTREME if v >= 100 else theme.SEVERE if v >= 75
-                                else theme.WARN if v >= 50 else theme.ACCENT if v >= 35 else None)))
+        rain_vals = [(precip[i], prob[i]) for i in range(hours)]
+        rows = [("rain", i18n.t("hazard.rain"), rain_vals, self._rain_color)]
+        rows.append(("wind", i18n.t("hazard.wind"), series("gust"),
+                     lambda v: self._band_color(v, self.BANDS["wind"])))
         temp = series("feels") if any(v is not None for v in series("feels")) else series("temp")
-        rows.append((i18n.t("hazard.temp"), temp,
-                     lambda v: (theme.EXTREME if v >= 40 else theme.SEVERE if v >= 35
-                                else "#5AA9FF" if v <= -15 else theme.ACCENT if v <= 0 else None)))
-        rows.append((i18n.t("hazard.uv"), series("uv"),
-                     lambda v: (theme.EXTREME if v >= 11 else theme.SEVERE if v >= 8
-                                else theme.WARN if v >= 6 else None)))
+        rows.append(("temp", i18n.t("hazard.temp"), temp, self._temp_color))
+        rows.append(("uv", i18n.t("hazard.uv"), series("uv"),
+                     lambda v: self._band_color(v, self.BANDS["uv"])))
         air_vals = air_series(("us_aqi", "european_aqi"))
-        rows.append((i18n.t("hazard.air"), air_vals,
-                     lambda v: (theme.EXTREME if v >= 200 else theme.SEVERE if v >= 150
-                                else theme.WARN if v >= 100 else None)))
+        rows.append(("air", i18n.t("hazard.air"), air_vals,
+                     lambda v: self._band_color(v, self.BANDS["air"])))
         pollen_names = [str(p) for p in (self.app.settings.get("allergens", []) or [])]
         pollen_vals = air_series(pollen_names) if pollen_names else [None] * hours
         if any(v is not None for v in pollen_vals):
-            rows.append((i18n.t("hazard.pollen"), pollen_vals,
-                         lambda v: theme.SEVERE if v >= 200 else theme.WARN if v >= 50 else None))
+            rows.append(("pollen", i18n.t("hazard.pollen"), pollen_vals,
+                         lambda v: self._band_color(v, self.BANDS["pollen"])))
         self._rows = rows
         self.note.config(text=i18n.t("hazard.window", hours=hours))
+        self.canvas.config(height=self.TOP + len(rows) * (self.ROW_H + self.ROW_GAP) + 2)
+        self._build_legend()
         self._draw()
+
+    @classmethod
+    def _band_level(cls, value, bands):
+        level = None
+        for start, idx in bands:
+            if value >= start:
+                level = idx
+        return level
+
+    @classmethod
+    def _band_color(cls, value, bands):
+        level = cls._band_level(value, bands)
+        if level is None:
+            return None
+        return (theme.ACCENT, theme.WARN, theme.SEVERE, theme.EXTREME)[level]
+
+    @classmethod
+    def _rain_color(cls, pair):
+        precip, prob = pair
+        if isinstance(prob, (int, float)) and prob >= cls.BANDS["rain_chance"][0][0]:
+            return cls._band_color(prob, cls.BANDS["rain_chance"])
+        if precip is None:
+            return None
+        return cls._band_color(precip, cls.BANDS["rain"])
+
+    @classmethod
+    def _temp_color(cls, value):
+        if value <= 0:
+            return "#5AA9FF" if value <= cls.COLD_LIGHT else theme.ACCENT
+        return cls._band_color(value, cls.BANDS["temp_hot"])
+
+    @classmethod
+    def _band_cells(cls, bands, fmt, suffix="", dash="—"):
+        """Legend cells for a band list, with the same limits as the colors."""
+        cells = [dash] * 4
+        for i, (start, level) in enumerate(bands):
+            end = bands[i + 1][0] if i + 1 < len(bands) else None
+            if end is None:
+                cells[level] = f"≥ {fmt(start)}{suffix}"
+            else:
+                cells[level] = f"{fmt(start)}–{fmt(end)}{suffix}"
+        return cells
+
+    def _legend_cells(self, key):
+        """Limits for each color level, in the units chosen in Settings."""
+        settings = self.app.settings
+        if key == "rain":
+            return self._band_cells(self.BANDS["rain"], lambda v: f"{v:g}", " mm/h")
+        if key == "wind":
+            unit = settings.wind_unit()
+            return self._band_cells(self.BANDS["wind"], lambda v: fmt_speed(v, unit),
+                                    " " + speed_unit_label(unit))
+        if key == "temp":
+            unit = settings.temp_unit()
+            cells = self._band_cells(self.BANDS["temp_hot"], lambda v: fmt_temp(v, unit),
+                                     temp_unit_label(unit))
+            cells[0] = f"≤ {fmt_temp(0, unit, with_unit=True)}"
+            return cells
+        if key == "uv":
+            return self._band_cells(self.BANDS["uv"], str)
+        if key == "air":
+            return self._band_cells(self.BANDS["air"], str)
+        if key == "pollen":
+            return self._band_cells(self.BANDS["pollen"], str)
+        return ["—"] * 4
+
+    def _build_legend(self):
+        """Small table below the timeline that explains the colors."""
+        for child in self.legend.winfo_children():
+            child.destroy()
+        if not self._rows:
+            self.legend.pack_forget()
+            self.after(20, self._resize_card)
+            return
+        if not self.legend.winfo_manager():
+            self.legend.pack(fill="x", pady=(8, 0))
+        fill = self.fill
+        label(self.legend, i18n.t("hazard.legend_title").upper(), 7, "bold",
+              theme.MUTED, bg=fill).pack(anchor="w")
+        grid = tk.Frame(self.legend, bg=fill)
+        grid.pack(fill="x", pady=(3, 0))
+        grid.grid_columnconfigure(0, weight=0)
+        for col in range(1, 5):
+            grid.grid_columnconfigure(col, weight=1, uniform="hazard_legend")
+        label(grid, i18n.t("hazard.legend_hazard").upper(), 7, "bold", theme.MUTED,
+              bg=fill, anchor="w").grid(row=0, column=0, sticky="w", pady=(0, 2))
+        levels = (("outdoors.risk_low", theme.ACCENT),
+                  ("outdoors.risk_moderate", theme.WARN),
+                  ("outdoors.risk_high", theme.SEVERE),
+                  ("outdoors.risk_extreme", theme.EXTREME))
+        for col, (key, color) in enumerate(levels, start=1):
+            cell = tk.Frame(grid, bg=fill)
+            cell.grid(row=0, column=col, sticky="w", padx=(8, 0), pady=(0, 2))
+            swatch = tk.Frame(cell, bg=color, width=9, height=9)
+            swatch.pack(side="left")
+            swatch.pack_propagate(False)
+            label(cell, i18n.t(key), 7, "bold", theme.MUTED,
+                  bg=fill).pack(side="left", padx=(4, 0))
+        names = {"air": i18n.t("hazard.legend_air"), "pollen": i18n.t("hazard.legend_pollen")}
+        for r, (key, name, _values, _fn) in enumerate(self._rows, start=1):
+            label(grid, names.get(key, name), 7, fg=theme.TEXT_SOFT, bg=fill,
+                  anchor="w").grid(row=r, column=0, sticky="w", pady=1)
+            for col, text in enumerate(self._legend_cells(key), start=1):
+                label(grid, text, 7, fg=theme.TEXT_SOFT if text != "—" else theme.MUTED,
+                      bg=fill, anchor="w").grid(row=r, column=col, sticky="w",
+                                                padx=(8, 0), pady=1)
+        cold = fmt_temp(self.COLD_LIGHT, self.app.settings.temp_unit(), with_unit=True)
+        note_text = " ".join((i18n.t("hazard.legend_note"),
+                               i18n.t("hazard.legend_cold", cold=cold),
+                               i18n.t("hazard.legend_rain")))
+        note = label(self.legend, note_text, 7, fg=theme.MUTED, bg=fill,
+                     anchor="w", justify="left")
+        note.pack(fill="x", anchor="w", pady=(4, 0))
+        self.legend.bind("<Configure>",
+                         lambda e, w=note: w.configure(wraplength=max(160, e.width)))
+        self.after(20, self._resize_card)
+
+    def _resize_card(self):
+        """Re-measure the card after the legend rows were added or removed."""
+        try:
+            if not self.winfo_exists():
+                return
+            self.update_idletasks()
+            self.refresh_height()
+            self.update_idletasks()
+            self.refresh_height()
+        except tk.TclError:
+            pass
 
     def _draw(self):
         c = self.canvas
@@ -585,12 +720,12 @@ class HazardTimeline(RoundCard):
             return
         left = 74
         right = 8
-        top = 4
-        row_h = 13
-        gap = 5
+        top = self.TOP
+        row_h = self.ROW_H
+        gap = self.ROW_GAP
         span = max(1, w - left - right)
         cell = span / max(1, self._hours)
-        for r, (name, values, color_fn) in enumerate(self._rows):
+        for r, (_key, name, values, color_fn) in enumerate(self._rows):
             y = top + r * (row_h + gap)
             c.create_text(2, y + row_h / 2, text=name, anchor="w", font=theme.font(7),
                           fill=theme.MUTED)

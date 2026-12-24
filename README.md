@@ -17,7 +17,11 @@ No account. No API key. No payment. No tracking.
 
 ![Dashboard](docs/screenshots/dashboard.png)
 
-## What is new in 1.4 and 1.3
+## What is new
+
+**1.5.0:** a new **Outdoors** page with snow, river, tide, cyclone, wildfire smoke, garden, solar and indoor comfort cards; snow reports plus snow, ice, blizzard, snow squall and blowing snow alerts; repeat reminders for severe and extreme alerts until acknowledged; warning update, cancel and all-clear recap notices; a map pin place picker; MET Norway as a backup weather source; thunderstorm asthma alerts; a hazard timeline legend table on the Dashboard that explains the color levels and limits in each row; and new notification switches in Settings.
+
+**1.4 and 1.3:**
 
 **1.4.2:** the release build leaves out extra runtime files. The GitHub release exe is about 630 KB smaller than 1.4.0.
 
@@ -87,6 +91,13 @@ No account. No API key. No payment. No tracking.
 - Space weather and aurora alerts from NOAA SWPC.
 - Storm preparation checklists and a storm evidence log with HTML report export.
 - Local automation webhook triggers for new alerts.
+- Snow alerts for heavy snow, light snow, blizzards, snow squalls, blowing snow,
+  freezing rain and black ice, plus a snow report even when another alert is active.
+- Repeat reminders for severe and extreme alerts until you acknowledge them.
+- Warning update and cancel notices, and an all-clear storm recap when an alert ends.
+- River flood, high tide, tropical cyclone, wildfire smoke, garden soil, low solar
+  output and thunderstorm asthma alerts.
+- MET Norway as a backup weather source when Open-Meteo is not available.
 
 ### Weather
 
@@ -107,6 +118,10 @@ No account. No API key. No payment. No tracking.
 - Forecast report card with forecast error and rain timing.
 - All places watch board with a card for every saved place.
 - Home weather station readings and a read-only phone view with QR code.
+- New **Outdoors** page: snow report, river level, tide and coastal flood, tropical
+  cyclone tracker, wildfire smoke, garden and soil, solar output forecast and an
+  indoor comfort and window guide.
+- Map pin place picker in Settings and the welcome window.
 
 ### Health
 
@@ -120,6 +135,9 @@ No account. No API key. No payment. No tracking.
 - Visibility and dew point.
 - Sea and surf near the coast: wave height, wave period, wave direction and sea
   surface temperature.
+- Thunderstorm asthma risk note on the Health page when storms and pollen overlap.
+- Indoor temperature, humidity, condensation risk and window advice when a home
+  station reports indoor readings.
 
 ### Windows
 
@@ -316,7 +334,7 @@ libraries. Without network access, the build still works but the exe is larger.
 To sign the exe with a certificate, see
 [Code signing](#code-signing).
 
-Pushing a version tag such as `v1.4.2` starts
+Pushing a version tag such as `v1.5.0` starts
 `.github/workflows/release.yml`. The workflow checks that the tag matches
 `config.VERSION` and `build/version_info.txt`, runs the offline checks, builds
 the exe, `SHA256SUMS.txt` and a screenshots zip, checks the exe version and

@@ -13,6 +13,7 @@ import ctypes
 import os
 import subprocess
 import sys
+import urllib.parse
 from pathlib import Path
 
 AUMID = "WeatherAlertMonitor.Desktop"
@@ -141,38 +142,57 @@ _ACTIONS = r"""
   </actions>"""
 
 
+def _actions_xml(ack_link: str = "") -> str:
+    if not ack_link:
+        return _ACTIONS
+    extra = ('\n    <action content="Acknowledge" arguments="'
+             + _ps_escape(ack_link) + '" activationType="protocol" />')
+    return _ACTIONS.replace("<actions>", "<actions>" + extra, 1)
+
+
 def _show(app_id: str, title: str, body: str, link: str, duration: str,
-          actions: bool = False) -> tuple[bool, str]:
+          actions: bool = False, ack_link: str = "") -> tuple[bool, str]:
     script = (_SCRIPT
               .replace("@TITLE@", _ps_escape(title))
               .replace("@BODY@", _ps_escape(body))
               .replace("@LINK@", _ps_escape(link))
               .replace("@DURATION@", duration)
               .replace("@ATTRIBUTION@", _ps_escape(DISPLAY_NAME))
-              .replace("@ACTIONS@", _ACTIONS if actions else "")
+              .replace("@ACTIONS@", _actions_xml(ack_link) if actions else "")
               .replace("@APPID@", app_id.replace("'", "''")))
     return _run_powershell(script)
 
 
 def show_toast_result(title: str, body: str, link: str = "", severity: str = "moderate",
-                      duration: str = "long", actions: bool = False) -> tuple[bool, str]:
+                      duration: str = "long", actions: bool = False,
+                      ack_link: str = "") -> tuple[bool, str]:
     """Show a native toast and return (accepted, diagnostic text).
 
     If action buttons are rejected, a plain toast is sent before giving up.
     """
     link = link or "wam://alerts"
-    ok, out = _show(AUMID, title, body, link, duration, actions)
+
+    def call_show(app_id, use_actions):
+        if ack_link:
+            try:
+                return _show(app_id, title, body, link, duration, use_actions,
+                             ack_link=ack_link)
+            except TypeError:
+                pass
+        return _show(app_id, title, body, link, duration, use_actions)
+
+    ok, out = call_show(AUMID, actions)
     if ok:
         return True, out or "WAM-TOAST-OK"
-    ok2, out2 = _show(_PS_FALLBACK_ID, title, body, link, duration, actions)
+    ok2, out2 = call_show(_PS_FALLBACK_ID, actions)
     if ok2:
         return True, out2 or "WAM-TOAST-OK"
     if actions:
         # Some Windows builds reject action buttons. Send a plain toast instead.
-        ok3, out3 = _show(AUMID, title, body, link, duration, False)
+        ok3, out3 = call_show(AUMID, False)
         if ok3:
             return True, out3 or "WAM-TOAST-OK (no action buttons)"
-        ok4, out4 = _show(_PS_FALLBACK_ID, title, body, link, duration, False)
+        ok4, out4 = call_show(_PS_FALLBACK_ID, False)
         if ok4:
             return True, out4 or "WAM-TOAST-OK (no action buttons)"
         out = out3 or out4 or out2 or out
@@ -203,10 +223,18 @@ def show_test_toast() -> bool:
     )
 
 
-def show_alert_toast(title: str, body: str, severity: str = "moderate") -> tuple[bool, str]:
-    """Send one alert notification with the app's action buttons and app link."""
+def show_alert_toast(title: str, body: str, severity: str = "moderate",
+                     ack_ids=None) -> tuple[bool, str]:
+    """Send one alert notification with action buttons and an optional
+    Acknowledge button for severe or extreme alerts."""
+    ack_link = ""
+    if ack_ids:
+        ids = [ack_ids] if isinstance(ack_ids, str) else list(ack_ids)
+        cleaned = [urllib.parse.quote(str(item), safe="") for item in ids if str(item or "").strip()]
+        if cleaned:
+            ack_link = "wam://ack?ids=" + ",".join(cleaned)
     return show_toast_result(title, body, link="wam://alerts", severity=severity,
-                             duration="long", actions=True)
+                             duration="long", actions=True, ack_link=ack_link)
 
 
 def flash_window(hwnd: int) -> None:

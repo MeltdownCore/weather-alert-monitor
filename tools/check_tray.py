@@ -21,4 +21,17 @@ time.sleep(1.0)
 tray.stop()
 time.sleep(0.8)
 print("stopped:", tray.hwnd is None)
-sys.exit(0 if tray.hwnd is None else 1)
+# A rebuilt tray must work after the previous tray thread exited (UI rebuild).
+rebuilt_ok = True
+for index in range(2):
+    tray = TrayIcon(str(icon), f"Weather Alert Monitor - rebuild {index}", labels)
+    tray.start()
+    time.sleep(0.3)
+    ok = bool(tray.hwnd)
+    tray.set_tooltip(f"Weather Alert Monitor - rebuild {index} tip")
+    time.sleep(0.3)
+    tray.stop()
+    time.sleep(0.5)
+    rebuilt_ok = rebuilt_ok and ok and tray.hwnd is None
+print("rebuilt:", rebuilt_ok)
+sys.exit(0 if tray.hwnd is None and rebuilt_ok else 1)

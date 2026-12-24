@@ -7,8 +7,8 @@ from pathlib import Path
 
 APP_NAME = "Weather Alert Monitor"
 APP_SLUG = "WeatherAlertMonitor"
-VERSION = "1.4.2"
-BUILD_DATE = "2026-12-20"
+VERSION = "1.5.0"
+BUILD_DATE = "2026-12-24"
 
 # Public GitHub repository. The updater reads the latest release from here.
 GITHUB_OWNER = "MeltdownCore"
@@ -80,7 +80,8 @@ DEFAULT_REFRESH = 5
 NOTIFY_CATEGORIES = (
     "tornado", "thunderstorm", "flood", "tsunami", "hurricane", "wind",
     "heat", "cold", "snow", "ice", "fog", "rain", "fire", "dust", "uv", "air", "pollen",
-    "change", "event", "lightning", "space",
+    "change", "event", "lightning", "space", "smoke", "river", "tide", "asthma",
+    "soil", "solar",
 )
 NOTIFY_LABELS = {
     "tornado": "Tornado",
@@ -104,6 +105,12 @@ NOTIFY_LABELS = {
     "event": "Event weather",
     "lightning": "Lightning",
     "space": "Space weather",
+    "smoke": "Wildfire smoke",
+    "river": "River flood",
+    "tide": "Coastal flood",
+    "asthma": "Thunderstorm asthma",
+    "soil": "Soil and garden",
+    "solar": "Solar output",
 }
 
 TEXT_SCALES = (1.0, 1.25, 1.5)
@@ -159,6 +166,18 @@ DEFAULT_SETTINGS = {
     "custom_rules": {"enabled": False, "wind": 60.0, "rain": 8.0,
                      "heat": 35.0, "cold": -10.0, "pressure_drop": 8.0},
     "briefing": {"enabled": False, "time": "07:30", "last": ""},
+    # Repeat severe/extreme alerts until they are acknowledged.
+    "alert_ack": {"enabled": True, "repeat_minutes": 5, "max_repeats": 0},
+    "acknowledged_alerts": {},
+    "alert_updates": True,
+    "all_clear": True,
+    # Outdoors feeds and thresholds.
+    "river": {"radius_km": 80.0, "rise_m": 0.5},
+    "coast": {"threshold_m": 0.3},
+    "smoke": {"pm25_limit": 35.0},
+    "garden": {"soil_min_pct": 15.0},
+    "solar": {"enabled": True, "kwp": 1.0, "tilt": 30.0, "azimuth": 180.0,
+              "low_kwh": 1.0, "performance": 0.85},
     "snooze_until": 0,
     "sound_enabled": True,
     "sound_volume": 85,
@@ -193,6 +212,12 @@ DEFAULT_SETTINGS = {
 
 SOURCE_LINES = (
     "Forecast & current conditions: Open-Meteo (open-meteo.com)",
+    "Backup forecast source: MET Norway (met.no)",
+    "River gauges: NOAA National Water Prediction Service (water.noaa.gov)",
+    "Tides: NOAA CO-OPS (tidesandcurrents.noaa.gov)",
+    "Tropical cyclones: NOAA National Hurricane Center (nhc.noaa.gov)",
+    "Wildfire locations: NASA EONET (eonet.gsfc.nasa.gov)",
+    "Soil, garden and solar forecast: Open-Meteo (open-meteo.com)",
     "Radar imagery: RainViewer (rainviewer.com)",
     "Map tiles: NASA GIBS (public domain)",
     "Official alerts: US NWS, US SPC, Environment Canada, DWD (Germany), MeteoAlarm (Europe), Bureau of Meteorology (Australia)",

@@ -23,7 +23,7 @@ sys.path.insert(0, str(ROOT))
 from PIL import Image  # noqa: E402
 
 from weather_monitor import (alerts, automation, config, diary, events, evidence, i18n,  # noqa: E402
-                              lightning, phoneview, radar, space, station)
+                              lightning, phoneview, radar, space, station, theme)
 from weather_monitor.alerts import Alert  # noqa: E402
 from weather_monitor.store import Settings  # noqa: E402
 
@@ -37,7 +37,7 @@ def check(name, ok, detail=""):
 
 
 # ------------------------------------------------------------------ version, settings, i18n
-check("version is 1.4.2", config.VERSION == "1.4.2", config.VERSION)
+check("version is 1.5.0", config.VERSION == "1.5.0", config.VERSION)
 for cat in ("change", "event", "lightning", "space"):
     check(f"alert category {cat} exists",
           cat in config.NOTIFY_CATEGORIES and cat in config.NOTIFY_LABELS
@@ -477,8 +477,8 @@ try:
         app.settings.set("station", {"enabled": True, "source": "http://example.test/station"})
         app.station_data = st_data
         ok_pages = True
-        for key in ("dashboard", "forecast", "health", "alerts", "places", "plans",
-                    "settings", "changelog"):
+        for key in ("dashboard", "forecast", "outdoors", "health", "alerts", "places",
+                    "plans", "settings", "changelog"):
             app.go_to(key, animate=False)
             app.update_idletasks()
             app.update()
@@ -486,9 +486,73 @@ try:
                 ok_pages = False
         check("all new and changed pages build", ok_pages,
               [(k, getattr(app.pages.get(k), "winfo_exists", lambda: None)()) for k in app.pages])
+        outdoors_page = app.pages.get("outdoors")
+        check("outdoors page builds all eight cards",
+              outdoors_page is not None and len(getattr(outdoors_page, "_cards", {})) == 8,
+              sorted(getattr(outdoors_page, "_cards", {})))
         dash = app.pages.get("dashboard")
         check("dashboard has hazard timeline and station strip",
               dash is not None and hasattr(dash, "hazard") and hasattr(dash, "station_strip"))
+        hazard = getattr(dash, "hazard", None)
+
+        def legend_texts(widget):
+            out = []
+            try:
+                text = str(widget.cget("text"))
+            except Exception:
+                text = ""
+            if text:
+                out.append(text)
+            for child in widget.winfo_children():
+                out.extend(legend_texts(child))
+            return out
+
+        hazard_labels = []
+        if hazard is not None:
+            hazard.refresh_data()
+            app.update_idletasks()
+            app.update()
+            hazard_labels = legend_texts(hazard.legend)
+        check("hazard timeline shows a legend table with limits",
+              hazard is not None and bool(hazard.legend.winfo_manager())
+              and i18n.t("hazard.legend_title").upper() in hazard_labels
+              and i18n.t("hazard.rain") in hazard_labels
+              and i18n.t("outdoors.risk_low") in hazard_labels
+              and i18n.t("hazard.legend_air") in hazard_labels
+              and i18n.t("hazard.legend_cold", cold="-15°C") in " ".join(hazard_labels)
+              and any("mm/h" in t for t in hazard_labels), hazard_labels)
+        colors_ok = False
+        if hazard is not None:
+            hz = type(hazard)
+            colors_ok = (hz._rain_color((0.15, None)) is None
+                         and hz._rain_color((0.2, None)) == theme.ACCENT
+                         and hz._rain_color((5.0, None)) == theme.SEVERE
+                         and hz._rain_color((0.0, 50)) == theme.ACCENT
+                         and hz._rain_color((2.0, 70)) == theme.WARN
+                         and hz._temp_color(-15) == "#5AA9FF"
+                         and hz._temp_color(-14) == theme.ACCENT
+                         and hz._temp_color(34) is None
+                         and hz._temp_color(35) == theme.SEVERE
+                         and hz._temp_color(40) == theme.EXTREME
+                         and hz._band_color(35, hz.BANDS["wind"]) == theme.ACCENT
+                         and hz._band_color(100, hz.BANDS["wind"]) == theme.EXTREME
+                         and hz._band_color(5, hz.BANDS["uv"]) is None
+                         and hz._band_color(150, hz.BANDS["air"]) == theme.SEVERE
+                         and hz._band_color(200, hz.BANDS["pollen"]) == theme.SEVERE)
+        check("hazard legend limits match the timeline colors", colors_ok)
+        unit_labels = []
+        if hazard is not None:
+            app.settings.set("units.temp", "f")
+            app.settings.set("units.wind", "mph")
+            hazard.refresh_data()
+            app.update_idletasks()
+            unit_labels = legend_texts(hazard.legend)
+            app.settings.set("units.temp", "c")
+            app.settings.set("units.wind", "kmh")
+            hazard.refresh_data()
+        check("hazard legend uses the chosen units",
+              any("32°F" in t for t in unit_labels)
+              and any("mph" in t for t in unit_labels), unit_labels)
         health = app.pages.get("health")
         check("health page has lightning, space and allergen controls",
               health is not None and hasattr(health, "lightning_value")
@@ -516,6 +580,96 @@ try:
         sections = [w for w in settings_page.scroll.inner.winfo_children()
                     if isinstance(w, Section)] if settings_page is not None else []
         check("settings page has 15 sections", len(sections) == 15, len(sections))
+
+        # Settings location search and detect use the UI queue and keep results visible.
+        from weather_monitor import api as api_mod
+        from weather_monitor.ui.settings_view import ResultRow
+        paris = {"name": "Paris", "admin1": "Ile-de-France", "country": "France",
+                 "country_code": "FR", "lat": 48.8566, "lon": 2.3522,
+                 "timezone": "Europe/Paris"}
+        madrid = {"name": "Madrid", "admin1": "Madrid", "country": "Spain",
+                  "country_code": "ES", "lat": 40.4168, "lon": -3.7038,
+                  "timezone": "Europe/Madrid", "approximate": True}
+
+        def wait_for(predicate, rounds=100):
+            for _ in range(rounds):
+                app.update()
+                if predicate():
+                    break
+                time.sleep(0.02)
+            app.update_idletasks()
+            app.update()
+
+        if settings_page is not None:
+            with patch.object(api_mod, "geocode", return_value=[paris]):
+                settings_page.search_var.set("par")
+                settings_page.do_search()
+                wait_for(lambda: any(isinstance(w, ResultRow)
+                                     for w in settings_page.results_box.winfo_children()))
+            rows = [w for w in settings_page.results_box.winfo_children()
+                    if isinstance(w, ResultRow)]
+            check("settings location search shows mapped result",
+                  len(rows) == 1 and bool(rows[0].winfo_ismapped()),
+                  [(w.winfo_ismapped(), w.winfo_reqheight()) for w in rows])
+            import tkinter as tk
+            name_label = None
+            if rows:
+                stack = list(rows[0].winfo_children())
+                while stack:
+                    widget = stack.pop()
+                    if isinstance(widget, tk.Label) and widget.cget("text") == "Paris":
+                        name_label = widget
+                        break
+                    stack.extend(widget.winfo_children())
+            check("settings location result name is a child label", name_label is not None)
+            if name_label is not None:
+                app.update_idletasks()
+                app.update()
+                name_label.event_generate("<Button-1>", x=2, y=2)
+                wait_for(lambda: app.settings.place.get("name") == "Paris")
+            check("settings location name label click applies place",
+                  app.settings.place.get("name") == "Paris", app.settings.place.get("name"))
+            with patch.object(api_mod, "locate_by_ip", return_value=madrid):
+                settings_page.detect()
+                wait_for(lambda: app.settings.place.get("name") == "Madrid")
+            check("settings detect applies place",
+                  app.settings.place.get("name") == "Madrid", app.settings.place.get("name"))
+            check("settings results box stays packed after detect",
+                  bool(settings_page.results_box.winfo_manager()))
+            with patch.object(api_mod, "geocode", return_value=[paris]):
+                settings_page.search_var.set("par")
+                settings_page.do_search()
+                wait_for(lambda: any(isinstance(w, ResultRow) and w.winfo_ismapped()
+                                     for w in settings_page.results_box.winfo_children()))
+                time.sleep(0.08)
+                app.update()
+            rows = [w for w in settings_page.results_box.winfo_children()
+                    if isinstance(w, ResultRow)]
+            check("settings search works again after detect",
+                  len(rows) == 1 and bool(rows[0].winfo_ismapped()),
+                  [(w.winfo_ismapped(), w.winfo_reqheight()) for w in rows])
+            if rows:
+                app.update_idletasks()
+                app.update()
+                rows[0].event_generate("<Button-1>", x=4, y=4)
+                wait_for(lambda: app.settings.place.get("name") == "Paris")
+            check("settings location row click applies place",
+                  app.settings.place.get("name") == "Paris", app.settings.place.get("name"))
+
+        # Repeated shell rebuilds with settings open stop and recreate the tray.
+        app.go_to("settings", animate=False)
+        rebuild_ok = True
+        for code, theme_name in (("de", "ocean"), ("en", "graphite"),
+                                 ("de", "graphite"), ("en", "graphite")):
+            app.set_language(code)
+            app.apply_theme(theme_name)
+            app.update_idletasks()
+            app.update()
+            page_now = app.pages.get("settings")
+            if page_now is None or "Page error" in (app.error_text or ""):
+                rebuild_ok = False
+        check("settings survives theme and language rebuilds", rebuild_ok)
+
         # Color-blind toggle callback works while the radar page is not shown.
         app.settings.set("radar.zoom", 7)
         radar_cfg = dict(app.settings.get("radar", {}) or {})

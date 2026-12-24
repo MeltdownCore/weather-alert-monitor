@@ -66,7 +66,8 @@ def run_selftest(args) -> int:
         errors.append([f"Pillow image formats are missing: {', '.join(missing)}\n"])
     app.report_callback_exception = lambda *exc: errors.append(traceback.format_exception(*exc))
 
-    pages = ["dashboard", "radar", "forecast", "health", "alerts", "settings", "changelog"]
+    pages = ["dashboard", "radar", "forecast", "outdoors", "health", "alerts",
+             "settings", "changelog"]
     state = {"i": 0}
 
     def shoot(name):

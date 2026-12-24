@@ -617,7 +617,9 @@ def _bom_entries(state: str) -> list[dict]:
             link = (item.findtext("link") or "").strip()
             guid = (item.findtext("guid") or link or raw_title).strip()
             published = (item.findtext("pubDate") or "").strip()
-            digest = hashlib.sha1(f"{guid}|{published}".encode("utf-8")).hexdigest()[:16]
+            # Use the feed GUID only, so a reissue with a new pubDate keeps
+            # the same alert identity and becomes a warning update.
+            digest = hashlib.sha1(guid.encode("utf-8")).hexdigest()[:16]
             fresh.append({
                 "id": f"bom-{digest}",
                 "event": title,

@@ -66,6 +66,7 @@ original_download = updater.download_asset
 
 def fake_download(asset, dest, progress=None):
     dest = pathlib.Path(dest)
+    dest.parent.mkdir(parents=True, exist_ok=True)
     dest.write_text(sums_text, encoding="utf-8")
     return dest
 

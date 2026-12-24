@@ -4,7 +4,7 @@ from __future__ import annotations
 import threading
 import tkinter as tk
 
-from .. import api, config, sounds, theme, toasts
+from .. import api, config, i18n, sounds, theme, toasts
 from ..utils import mix
 from . import paint
 from .icons import draw_icon
@@ -195,6 +195,9 @@ class WelcomeView(tk.Frame):
         detect = PillButton(page, "Detect my location", command=self.detect, variant="soft",
                             icon="pin", height=36, font=theme.font(9, "bold"))
         detect.pack(anchor="w")
+        picker = PillButton(page, i18n.t("settings.map_pick"), command=self._open_map_picker,
+                            variant="ghost", icon="pin", height=34, font=theme.font(9, "bold"))
+        picker.pack(anchor="w", pady=(6, 0))
         self.location_line = label(page, "No place selected yet.", 8, fg=theme.MUTED, bg=theme.CARD)
         self.location_line.pack(anchor="w", pady=(12, 4))
         self.results_box = tk.Frame(page, bg=theme.CARD)
@@ -339,12 +342,30 @@ class WelcomeView(tk.Frame):
         self.location_line.config(text=f"Searching for “{query}”…", fg=theme.MUTED)
         threading.Thread(target=self._search_worker, args=(query,), daemon=True).start()
 
+    def _ui(self, callback):
+        """Run callback on the Tk main thread from a worker thread."""
+        def run():
+            try:
+                if not self.winfo_exists():
+                    return
+            except tk.TclError:
+                return
+            callback()
+        post = getattr(self.app, "post_ui", None)
+        if callable(post):
+            post(run)
+            return
+        try:
+            self.after(0, run)
+        except (tk.TclError, RuntimeError):
+            pass
+
     def _search_worker(self, query):
         try:
             results = api.geocode(query, count=6)
         except Exception:
             results = []
-        self.after(0, lambda: self._show_results(results))
+        self._ui(lambda: self._show_results(results))
 
     def _show_results(self, results):
         for child in self.results_box.winfo_children():
@@ -374,13 +395,19 @@ class WelcomeView(tk.Frame):
         for child in self.results_box.winfo_children():
             child.destroy()
 
+    def _open_map_picker(self):
+        from .map_picker import MapPickerDialog
+        MapPickerDialog(self, self.app,
+                        initial_place=self.detected_place or self.app.settings.place,
+                        on_pick=self._pick)
+
     def detect(self):
         self.location_line.config(text="Looking up your location…", fg=theme.MUTED)
         threading.Thread(target=self._detect_worker, daemon=True).start()
 
     def _detect_worker(self):
         place = api.locate_by_ip()
-        self.after(0, lambda: self._detected(place))
+        self._ui(lambda: self._detected(place))
 
     def _detected(self, place):
         if not place:

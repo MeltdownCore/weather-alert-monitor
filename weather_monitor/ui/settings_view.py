@@ -62,11 +62,15 @@ class ResultRow(tk.Frame):
                  anchor="w").pack(anchor="w")
         tk.Label(text, text=detail or "—", font=theme.font(8), fg=theme.MUTED, bg=bg,
                  anchor="w").pack(anchor="w")
-        self.bind("<Button-1>", lambda e: self._pick())
-        for child in self.winfo_children():
-            child.bind("<Button-1>", lambda e: command(place))
-            for sub in child.winfo_children():
-                sub.bind("<Button-1>", lambda e: command(place))
+        def bind_pick(widget):
+            widget.bind("<Button-1>", lambda e: self._pick())
+            try:
+                widget.configure(cursor="hand2")
+            except tk.TclError:
+                pass
+            for child in widget.winfo_children():
+                bind_pick(child)
+        bind_pick(self)
         self.bind("<Enter>", lambda e: self.configure(bg=theme.CARD_HI))
         self.bind("<Leave>", lambda e: self.configure(bg=bg))
 
@@ -398,6 +402,7 @@ class SettingsPage(tk.Frame):
         self.grid_columnconfigure(0, weight=1)
         self.grid_rowconfigure(0, weight=1)
         self.results = []
+        self._search_token = 0
         self._update_result = None
         self._update_asset = None
         self._release_url = ""
@@ -476,6 +481,7 @@ class SettingsPage(tk.Frame):
         # ---------------- location
         loc = Section(wrap, i18n.t("settings.location"), "Any place on Earth", "pin")
         loc.pack(fill="x", pady=(0, 12))
+        self.location_section = loc
         row = tk.Frame(loc.content, bg=loc.fill)
         row.pack(fill="x")
         self.search_var = tk.StringVar()
@@ -490,6 +496,11 @@ class SettingsPage(tk.Frame):
                             height=38, width=96, variant="soft",
                             font=theme.font(9, "bold"))
         detect.pack(side="left", padx=(8, 0))
+        pick_row = tk.Frame(loc.content, bg=loc.fill)
+        pick_row.pack(fill="x", pady=(8, 0))
+        PillButton(pick_row, i18n.t("settings.map_pick"), command=self._open_map_picker,
+                   height=32, variant="soft", icon="pin",
+                   font=theme.font(8, "bold")).pack(side="left")
 
         self.current_line = label(loc.content, "", 9, fg=theme.TEXT_SOFT, bg=loc.fill)
         self.current_line.pack(anchor="w", pady=(10, 0))
@@ -547,6 +558,18 @@ class SettingsPage(tk.Frame):
             notif, i18n.t("settings.forecast_alerts"),
             self.app.settings.get("notify_derived", True),
             lambda v: self._set_flag("notify_derived", v))
+        self.ack_toggle = self._toggle_row(
+            notif, i18n.t("settings.repeat_alerts"),
+            bool((self.app.settings.get("alert_ack", {}) or {}).get("enabled", True)),
+            self._set_ack_enabled)
+        self.updates_toggle = self._toggle_row(
+            notif, i18n.t("settings.warning_updates"),
+            self.app.settings.get("alert_updates", True),
+            lambda v: self._set_flag("alert_updates", v))
+        self.all_clear_toggle = self._toggle_row(
+            notif, i18n.t("settings.all_clear_notices"),
+            self.app.settings.get("all_clear", True),
+            lambda v: self._set_flag("all_clear", v))
         sev_row = tk.Frame(notif.content, bg=notif.fill)
         sev_row.pack(fill="x", pady=(8, 0))
         label(sev_row, i18n.t("settings.min_severity"), 9, fg=theme.TEXT_SOFT,
@@ -673,6 +696,7 @@ class SettingsPage(tk.Frame):
         msec = Section(wrap, i18n.t("settings.mute"), i18n.t("mute.note"), "bell", "#B98CFF")
         msec.pack(fill="x", pady=(0, 12))
         self.mute_fill = msec.fill
+        self.mute_section = msec
         mrow = tk.Frame(msec.content, bg=msec.fill)
         mrow.pack(fill="x")
         self.mute_choices = [(cat, config.NOTIFY_LABELS.get(cat, cat))
@@ -1008,6 +1032,17 @@ class SettingsPage(tk.Frame):
     def _set_flag(self, key, value):
         self.app.settings.set(key, value)
         self.app.settings.save()
+
+    def _set_ack_enabled(self, value):
+        cfg = dict(self.app.settings.get("alert_ack", {}) or {})
+        cfg["enabled"] = bool(value)
+        self.app.settings.set("alert_ack", cfg)
+        self.app.settings.save()
+
+    def _open_map_picker(self):
+        from .map_picker import MapPickerDialog
+        MapPickerDialog(self, self.app, initial_place=self.app.settings.place,
+                        on_pick=self._apply_place)
 
     def _set_min_severity(self, value):
         self.app.settings.set("notify_min_severity", value)
@@ -1360,9 +1395,30 @@ class SettingsPage(tk.Frame):
     def _set_text_scale(self, value):
         self.app.set_text_scale(float(value))
 
+    def _refresh_section(self, section):
+        """Re-measure a card after its rows were added or removed."""
+        if section is None:
+            return
+
+        def resize():
+            try:
+                if not section.winfo_exists():
+                    return
+                section.update_idletasks()
+                section.refresh_height()
+                section.update_idletasks()
+                section.refresh_height()
+            except tk.TclError:
+                pass
+        try:
+            section.after(20, resize)
+        except (tk.TclError, RuntimeError):
+            pass
+
     def _render_places(self):
         for child in self.places_box.winfo_children():
             child.destroy()
+        self._refresh_section(getattr(self, "places_section", None))
         active = self.app.settings.place_key(self.app.settings.place)
         places = self.app.settings.places
         if not places:
@@ -1485,6 +1541,7 @@ class SettingsPage(tk.Frame):
     def _render_mutes(self):
         for child in self.mute_box.winfo_children():
             child.destroy()
+        self._refresh_section(getattr(self, "mute_section", None))
         mutes = dict(self.app.settings.get("mutes", {}) or {})
         today = date.today().isoformat()
         active = [(cat, until) for cat, until in mutes.items() if str(until) >= today]
@@ -1603,6 +1660,7 @@ class SettingsPage(tk.Frame):
         self._travel_sig = self._travel_signature()
         for child in self.travel_box.winfo_children():
             child.destroy()
+        self._refresh_section(getattr(self, "places_section", None))
         travel = self.app.settings.get("travel", {}) or {}
         if travel.get("until"):
             row = tk.Frame(self.travel_box, bg=self.places_fill)
@@ -1838,7 +1896,7 @@ class SettingsPage(tk.Frame):
 
     def _update_worker(self):
         result = updater.check()
-        self.after(0, lambda: self._show_update(result))
+        self._ui(lambda: self._show_update(result))
 
     def _show_update(self, result):
         self._update_result = result
@@ -1914,8 +1972,20 @@ class SettingsPage(tk.Frame):
         self._ui(lambda: self._install_ready(path, result))
 
     def _ui(self, callback):
+        """Run callback on the Tk main thread from a worker thread."""
+        def run():
+            try:
+                if not self.winfo_exists():
+                    return
+            except tk.TclError:
+                return
+            callback()
+        post = getattr(self.app, "post_ui", None)
+        if callable(post):
+            post(run)
+            return
         try:
-            self.after(0, callback)
+            self.after(0, run)
         except (tk.TclError, RuntimeError):
             pass
 
@@ -2061,49 +2131,67 @@ class SettingsPage(tk.Frame):
     # ------------------------------------------------------------------ search
     def do_search(self):
         query = self.search_var.get().strip()
+        self._search_token += 1
+        token = self._search_token
         if len(query) < 2:
-            self._show_results([], i18n.t("settings.search_min"))
+            self._show_results([], i18n.t("settings.search_min"), theme.WARN)
             return
         self._show_results([], i18n.t("settings.searching", query=query))
-        threading.Thread(target=self._search_worker, args=(query,), daemon=True).start()
+        threading.Thread(target=self._search_worker, args=(query, token), daemon=True).start()
 
-    def _search_worker(self, query):
+    def _search_worker(self, query, token=None):
         try:
             results = api.geocode(query, count=6, language=i18n.language())
         except Exception:
             results = []
-        self.after(0, lambda: self._show_results(results, i18n.t("settings.no_place")))
+        self._ui(lambda: self._search_done(token, results))
+
+    def _search_done(self, token, results):
+        if token is not None and token != self._search_token:
+            return
+        self._show_results(results, i18n.t("settings.no_place"), theme.WARN)
 
     def detect(self):
+        self._search_token += 1
+        token = self._search_token
         self._show_results([], i18n.t("settings.locating"))
-        threading.Thread(target=self._detect_worker, daemon=True).start()
+        threading.Thread(target=self._detect_worker, args=(token,), daemon=True).start()
 
-    def _detect_worker(self):
+    def _detect_worker(self, token=None):
         place = api.locate_by_ip()
-        self.after(0, lambda: self._detected(place))
+        self._ui(lambda: self._detect_done(token, place))
+
+    def _detect_done(self, token, place):
+        if token is not None and token != self._search_token:
+            return
+        self._detected(place)
 
     def _detected(self, place):
         if not place:
-            self._show_results([], i18n.t("settings.detect_failed"))
+            self._show_results([], i18n.t("settings.detect_failed"), theme.WARN)
             return
-        self.results_box.pack_forget()
         self._apply_place(place)
 
-    def _show_results(self, results, message=""):
+    def _show_results(self, results, message="", color=None):
+        if not self.results_box.winfo_manager():
+            self.results_box.pack(fill="x", pady=(6, 0))
         for child in self.results_box.winfo_children():
             child.destroy()
         if message and not results:
-            label(self.results_box, message, 8, fg=theme.MUTED,
+            label(self.results_box, message, 8, fg=color or theme.MUTED,
                   bg=self.results_box["bg"]).pack(anchor="w")
         for place in results:
             row = ResultRow(self.results_box, place, self._apply_place)
             row.pack(fill="x", pady=1)
+        self._refresh_section(self.location_section)
 
     def _apply_place(self, place):
+        self._search_token += 1
         self.app.set_place(place)
         self.search_var.set("")
         for child in self.results_box.winfo_children():
             child.destroy()
+        self._refresh_section(self.location_section)
         self.refresh_ui()
 
     def refresh_ui(self):

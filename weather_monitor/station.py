@@ -146,7 +146,8 @@ def _humidity(value, fallback_unit: str = "") -> float | None:
 def _clean(data: dict) -> dict:
     """Keep only filled normalized readings, rounded to two decimals."""
     out: dict = {}
-    for key in ("temp_c", "humidity", "wind_kmh", "gust_kmh", "rain_mm", "pressure_hpa"):
+    for key in ("temp_c", "humidity", "wind_kmh", "gust_kmh", "rain_mm", "pressure_hpa",
+                "indoor_temp_c", "indoor_humidity"):
         value = data.get(key)
         if isinstance(value, (int, float)) and not isinstance(value, bool):
             out[key] = round(float(value), 2)
@@ -194,14 +195,18 @@ def _parse_ecowitt_common(common) -> dict:
         temp = _temp_c(val, unit)
         if temp is not None:
             out["temp_c"] = temp
-    # Prefer outdoor humidity (0x07); fall back to indoor humidity (0x06).
-    for code in (_ECO_OUTHUMI, _ECO_INHUMI):
-        val, unit = get(code)
-        if val is not None:
-            humidity = _humidity(val, unit)
-            if humidity is not None:
-                out["humidity"] = humidity
-                break
+    # Outdoor humidity (0x07) and indoor humidity (0x06). Fall back to the
+    # indoor sensor for ``humidity`` when no outdoor humidity exists.
+    out_val, out_unit = get(_ECO_OUTHUMI)
+    in_val, in_unit = get(_ECO_INHUMI)
+    out_rh = _humidity(out_val, out_unit) if out_val is not None else None
+    in_rh = _humidity(in_val, in_unit) if in_val is not None else None
+    if in_rh is not None:
+        out["indoor_humidity"] = in_rh
+    if out_rh is not None:
+        out["humidity"] = out_rh
+    elif in_rh is not None:
+        out["humidity"] = in_rh
     # Prefer relative (sea-level) pressure (0x09); fall back to absolute (0x08).
     for code in (_ECO_RELBARO, _ECO_ABSBARO):
         val, unit = get(code)
@@ -265,19 +270,41 @@ def _parse_ecowitt_wh25(wh25) -> dict:
         if not isinstance(item, dict):
             continue
         unit = item.get("unit") or ""
-        # Prefer an outdoor temperature if the console supplies one.
-        for key in ("outtemp", "outdoor_temp", "intemp"):
+        hum_unit = item.get("humidity_unit") or ""
+        out_temp = None
+        for key in ("outtemp", "outdoor_temp"):
             if item.get(key) is not None:
-                temp = _temp_c(item.get(key), unit)
-                if temp is not None:
-                    out["temp_c"] = temp
+                out_temp = _temp_c(item.get(key), unit)
+                if out_temp is not None:
+                    out["temp_c"] = out_temp
                     break
-        for key in ("outhumi", "outdoor_humidity", "inhumi"):
+        in_temp = None
+        for key in ("intemp", "indoor_temp", "temp_in"):
             if item.get(key) is not None:
-                humidity = _humidity(item.get(key), item.get("humidity_unit") or "")
-                if humidity is not None:
-                    out["humidity"] = humidity
+                in_temp = _temp_c(item.get(key), unit)
+                if in_temp is not None:
+                    out["indoor_temp_c"] = in_temp
                     break
+        if out_temp is None and in_temp is not None:
+            # Keep older consoles working: with only an indoor sensor, show it
+            # as the main temperature as before.
+            out["temp_c"] = in_temp
+        out_hum = None
+        for key in ("outhumi", "outdoor_humidity"):
+            if item.get(key) is not None:
+                out_hum = _humidity(item.get(key), hum_unit)
+                if out_hum is not None:
+                    out["humidity"] = out_hum
+                    break
+        in_hum = None
+        for key in ("inhumi", "indoor_humidity"):
+            if item.get(key) is not None:
+                in_hum = _humidity(item.get(key), hum_unit)
+                if in_hum is not None:
+                    out["indoor_humidity"] = in_hum
+                    break
+        if out_hum is None and in_hum is not None:
+            out["humidity"] = in_hum
         for key in ("rel", "relbaro", "relative_pressure", "abs", "absbaro"):
             if item.get(key) is not None:
                 pressure = _pressure_hpa(item.get(key), item.get("pressure_unit") or "")
@@ -383,6 +410,25 @@ def _parse_generic(payload: dict) -> dict:
                 break
     if humidity is not None:
         out["humidity"] = humidity
+
+    indoor_temp = None
+    for key, unit in (("indoor_temp_c", "c"), ("temp_in_c", "c"), ("room_temp_c", "c"),
+                      ("indoor_temperature", "c"), ("indoor_temp_f", "f"),
+                      ("temp_in_f", "f")):
+        if payload.get(key) is not None:
+            indoor_temp = _temp_c(payload.get(key), unit)
+            if indoor_temp is not None:
+                break
+    if indoor_temp is not None:
+        out["indoor_temp_c"] = indoor_temp
+    indoor_humidity = None
+    for key in ("indoor_humidity", "indoor_humidity_pct", "room_humidity", "humidity_in"):
+        if payload.get(key) is not None:
+            indoor_humidity = _humidity(payload.get(key))
+            if indoor_humidity is not None:
+                break
+    if indoor_humidity is not None:
+        out["indoor_humidity"] = indoor_humidity
 
     if payload.get("wind_kmh") is not None:
         value = _speed_kmh(payload.get("wind_kmh"), "km/h")
