@@ -3,11 +3,12 @@ from __future__ import annotations
 
 import time
 import tkinter as tk
+import tkinter.font as tkfont
 from datetime import datetime, timedelta
 
 from .. import i18n, station, theme
-from ..utils import (clamp, fmt_pressure, fmt_speed, fmt_temp, human_time_ago, mix,
-                     pressure_unit_label, short_place, speed_unit_label, temp_unit_label,
+from ..utils import (clamp, fmt_pressure, fmt_speed, fmt_temp, fmt_temp_delta, human_time_ago,
+                     mix, pressure_unit_label, short_place, speed_unit_label, temp_unit_label,
                      truncate)
 from . import paint
 from .anim import Anim
@@ -36,10 +37,13 @@ class HeroCard(GradientCard):
         self.app = app
         self.state = SceneState()
         self._anim = Anim(self)
+        self._art_anim = Anim(self)
         self._temp_value = None
+        self._unit_font = None
+        self._unit_y = 0
         self._tween = None
         self.bind("<Configure>", lambda e: self._draw(), add="+")
-        self._anim.repeat(45, self._tick)
+        self._art_anim.repeat(33, self._tick)
 
     # ------------------------------------------------------------------
     def refresh_data(self):
@@ -54,9 +58,16 @@ class HeroCard(GradientCard):
 
     def _set_temp(self, value):
         self._temp_value = value
-        self.itemconfigure("temp", text=fmt_temp(value, self.app.settings.temp_unit()))
+        if not self.find_withtag("temp"):
+            return
+        text = fmt_temp(value, self.app.settings.temp_unit())
+        self.itemconfigure("temp", text=text)
+        if self._unit_font is not None and self.find_withtag("unit"):
+            self.coords("unit", 34 + self._text_w(text, self._unit_font), self._unit_y)
 
     def _tick(self, dt):
+        if not self.winfo_exists() or not self.winfo_ismapped():
+            return
         weather = self.app.weather
         if not weather:
             return
@@ -77,6 +88,7 @@ class HeroCard(GradientCard):
     def _draw(self):
         self.delete("txt")
         self.delete("scene")
+        self._unit_font = None
         w, h = self.winfo_width(), self.winfo_height()
         if w < 80 or h < 80:
             return
@@ -84,12 +96,15 @@ class HeroCard(GradientCard):
         place = self.app.settings.place
         unit = self.app.settings.temp_unit()
         if not weather:
+            if int(float(self.cget("height"))) != 250:
+                self.configure(height=250)
+                h = 250
             failed = self.app.status == "error"
             self.create_text(32, 34, text="NO DATA YET" if failed else "LOADING WEATHER",
                              anchor="w", tags="txt", font=theme.font(9, "bold"),
                              fill=theme.EXTREME if failed else "#8FB6DC")
-            self.create_text(32, 78, text="—", anchor="w", font=theme.font(46, "bold"),
-                             fill="#F2F7FF", tags="txt")
+            self.create_text(32, 78, text="—", anchor="w", tags="txt", font=theme.font(46, "bold"),
+                             fill="#F2F7FF")
             message = (self.app.error_text or "The weather service did not answer.") if failed \
                 else "Connecting to Open-Meteo…"
             self.create_text(32, 142, text=message, anchor="w", tags="txt",
@@ -108,25 +123,31 @@ class HeroCard(GradientCard):
         lo = (daily.get("tmin") or [None])[0]
         name = place.get("name") or "Your location"
         code = cur.get("code")
-        self.create_text(32, 30, text=i18n.t("dash.currently").upper(), anchor="w", tags="txt",
-                         font=theme.font(8, "bold"), fill="#8FB6DC")
-        self.create_text(32, 50, text=truncate(name.upper(), 26), anchor="w", tags="txt",
-                         font=theme.font(10, "bold"), fill="#8FB6DC")
-        big = theme.font(46, "bold")
-        baseline = int(h * 0.47)
-        temp_text = fmt_temp(cur.get("temp"), unit)
-        self.create_text(30, baseline, text=temp_text, anchor="sw", tags=("txt", "temp"),
-                         font=big, fill="#F2F7FF")
-        self._temp_value = cur.get("temp")
-        self.create_text(34 + self._text_w(temp_text, big), baseline - 2,
-                         text=temp_unit_label(unit), anchor="sw", tags="txt",
-                         font=theme.font(15, "bold"), fill="#9FC0DE")
-        self.create_text(32, baseline + 30, text=theme.condition_text(code), anchor="w", tags="txt",
-                         font=theme.font(14, "bold"), fill="#EAF2FF")
-        feels = cur.get("feels")
-        self.create_text(32, baseline + 55,
-                         text=f"{i18n.t('dash.feels')} {fmt_temp(feels, unit, with_unit=True)}",
-                         anchor="w", tags="txt", font=theme.font(10), fill="#B9CDE2")
+        box_w = int(min(290, w * 0.38))
+        art_x = w - box_w - 12
+
+        # Stack lines from their measured heights. Bigger text sizes and extra
+        # lines (rain, snow, yesterday) grow the card instead of overlapping.
+        f_eyebrow = theme.font(8, "bold")
+        f_place = theme.font(10, "bold")
+        f_temp = theme.font(46, "bold")
+        f_unit = theme.font(15, "bold")
+        f_cond = theme.font(14, "bold")
+        f_feels = theme.font(10)
+        f_hilo = theme.font(9)
+        f_note = theme.font(8, "bold")
+        f_yest = theme.font(8)
+        h_eyebrow = self._line_h(f_eyebrow)
+        h_place = self._line_h(f_place)
+        h_temp = self._line_h(f_temp)
+        h_cond = self._line_h(f_cond)
+        h_feels = self._line_h(f_feels)
+        h_hilo = self._line_h(f_hilo)
+        h_note = self._line_h(f_note)
+        h_yest = self._line_h(f_yest)
+
+        left_w = max(140, art_x - 32 - 18)
+        name_text = self._fit_text(name.upper(), f_place, left_w)
         parts = []
         if hi is not None:
             parts.append(f"H {fmt_temp(hi, unit)}°")
@@ -135,34 +156,102 @@ class HeroCard(GradientCard):
         gust = cur.get("gust")
         if gust:
             parts.append(f"Gusts {fmt_speed(gust, self.app.settings.wind_unit())} {speed_unit_label(self.app.settings.wind_unit())}")
-        if parts:
-            self.create_text(32, baseline + 78, text="   ·   ".join(parts), anchor="w", tags="txt",
-                             font=theme.font(9), fill="#8FB6DC")
-        rain_note = self._rain_note(weather)
-        if rain_note:
-            self.create_text(32, baseline + 98, text=rain_note, anchor="w", tags="txt",
-                             font=theme.font(8, "bold"), fill="#7FD3FF")
+        hilo_text = self._fit_text("   ·   ".join(parts), f_hilo, left_w) if parts else ""
+        rain_note = self._fit_text(self._rain_note(weather), f_note, left_w)
         snow_note = ""
         try:
             from .. import snow as snow_mod
-            snow_note = snow_mod.brief_text(weather)
+            snow_note = self._fit_text(snow_mod.brief_text(weather), f_note, left_w)
         except Exception:
             snow_note = ""
-        y_note = baseline + (116 if rain_note else 98)
+        yesterday = self._fit_text(self._yesterday_note(cur, unit), f_yest, left_w)
+        condition_text = self._fit_text(theme.condition_text(code), f_cond, left_w)
+        feels_text = self._fit_text(
+            f"{i18n.t('dash.feels')} {fmt_temp(cur.get('feels'), unit, with_unit=True)}",
+            f_feels, left_w)
+
+        y = 20
+        y_eyebrow = y
+        y += h_eyebrow + 4
+        y_place = y
+        y += h_place
+        y_temp = y
+        y += h_temp + 2
+        y_cond = y
+        y += h_cond + 4
+        y_feels = y
+        y += h_feels + 4
+        y_hilo = y if hilo_text else None
+        if hilo_text:
+            y += h_hilo + 4
+        y_rain = y if rain_note else None
+        if rain_note:
+            y += h_note + 3
+        y_snow = y if snow_note else None
         if snow_note:
-            self.create_text(32, y_note, text=truncate(snow_note, 86), anchor="w", tags="txt",
-                             font=theme.font(8, "bold"), fill="#BFE3FF")
-            y_note += 18
-        yesterday = self._yesterday_note(cur, unit)
+            y += h_note + 2
+        y_yest = y if yesterday else None
         if yesterday:
-            self.create_text(32, y_note, text=yesterday,
-                             anchor="w", tags="txt", font=theme.font(8), fill="#9FC0DE")
+            y += h_yest + 2
+        needed = max(250, y + 16)
+        try:
+            current_h = int(float(self.cget("height")))
+        except (tk.TclError, ValueError):
+            current_h = needed
+        if current_h != needed:
+            self.configure(height=needed)
+        h = max(h, needed)
+
+        self.create_text(32, y_eyebrow, text=i18n.t("dash.currently").upper(), anchor="nw",
+                         tags="txt", font=f_eyebrow, fill="#8FB6DC")
+        self.create_text(32, y_place, text=name_text, anchor="nw", tags="txt",
+                         font=f_place, fill="#8FB6DC")
+        temp_text = fmt_temp(cur.get("temp"), unit)
+        self.create_text(30, y_temp, text=temp_text, anchor="nw", tags=("txt", "temp"),
+                         font=f_temp, fill="#F2F7FF")
+        self._temp_value = cur.get("temp")
+        self._unit_font = f_temp
+        self._unit_y = y_temp + h_temp - 2
+        self.create_text(34 + self._text_w(temp_text, f_temp), self._unit_y,
+                         text=temp_unit_label(unit), anchor="sw", tags=("txt", "unit"),
+                         font=f_unit, fill="#9FC0DE")
+        self.create_text(32, y_cond, text=condition_text, anchor="nw", tags="txt",
+                         font=f_cond, fill="#EAF2FF")
+        self.create_text(32, y_feels, text=feels_text, anchor="nw",
+                         tags="txt", font=f_feels, fill="#B9CDE2")
+        if y_hilo is not None:
+            self.create_text(32, y_hilo, text=hilo_text, anchor="nw", tags="txt",
+                             font=f_hilo, fill="#8FB6DC")
+        if y_rain is not None:
+            self.create_text(32, y_rain, text=rain_note, anchor="nw", tags="txt",
+                             font=f_note, fill="#7FD3FF")
+        if y_snow is not None:
+            self.create_text(32, y_snow, text=snow_note, anchor="nw", tags="txt",
+                             font=f_note, fill="#BFE3FF")
+        if y_yest is not None:
+            self.create_text(32, y_yest, text=yesterday, anchor="nw", tags="txt",
+                             font=f_yest, fill="#9FC0DE")
         if self.app.last_update:
             age = human_time_ago(time.time() - self.app.last_update)
             self.create_text(w - 24, h - 22, text=f"Updated {age}", anchor="e", tags="txt",
                              font=theme.font(8), fill="#7F97B4")
         kind = theme.condition_kind(code or 0)
         self.draw_art(kind, cur.get("is_day", True), 0.04)
+
+    @staticmethod
+    def _line_h(font):
+        return tkfont.Font(font=font).metrics("linespace")
+
+    @classmethod
+    def _fit_text(cls, text, font, max_w):
+        """Truncate a line with an ellipsis so it never reaches the artwork."""
+        text = " ".join(str(text or "").split())
+        if not text or max_w <= 0 or cls._text_w(text, font) <= max_w:
+            return text
+        cut = text
+        while cut and cls._text_w(cut + "…", font) > max_w:
+            cut = cut[:-1]
+        return cut.rstrip() + "…"
 
     @staticmethod
     def _text_w(text, font):
@@ -193,7 +282,7 @@ class HeroCard(GradientCard):
         if abs(delta) < 0.5:
             return i18n.t("dash.same")
         key = "dash.warmer" if delta > 0 else "dash.colder"
-        return i18n.t(key, delta=fmt_temp(abs(delta), unit))
+        return i18n.t(key, delta=fmt_temp_delta(abs(delta), unit))
 
 
 class AlertPill(tk.Canvas):
@@ -876,10 +965,10 @@ class DashboardPage(tk.Frame):
             delta = feels - actual
             if abs(delta) < 0.5:
                 note = "Same as the air temperature"
-            elif delta > 0:
-                note = f"{abs(delta):.0f}° warmer than the air temperature"
             else:
-                note = f"{abs(delta):.0f}° colder than the air temperature"
+                delta_text = fmt_temp_delta(abs(delta), unit)
+                note = (f"{delta_text}° {'warmer' if delta > 0 else 'colder'} "
+                        "than the air temperature")
             self.m_feels.set(f"{fmt_temp(feels, unit)}°", note,
                              fraction=clamp((feels + 25) / 75, 0.02, 1), raw=feels)
 

@@ -3,6 +3,16 @@
 All notable changes to Weather Alert Monitor are listed here.
 The format follows Keep a Changelog, and the version numbers follow Semantic Versioning.
 
+## 1.5.1 - 2026-12-24
+
+### Fixed
+- **Dashboard hero card layout.** The place name, current temperature, condition and extra snow and yesterday lines no longer overlap or get cut off at the bottom of the card. Larger text sizes now grow the card to fit every line.
+- **Weather illustration animation.** The weather illustration now keeps moving after each data refresh. Clouds drift and bob with wind streaks behind them, rain and snow fall with smooth frame timing, fog drifts across, sun rays turn slowly, and stars twinkle under a bobbing moon.
+- **Temperature differences in Fahrenheit.** The warmer or colder line under the hero and the feels-like card now scale the difference correctly instead of adding 32°F.
+
+### Changed
+- The version is now 1.5.1.
+
 ## 1.5.0 - 2026-12-24
 
 ### Added

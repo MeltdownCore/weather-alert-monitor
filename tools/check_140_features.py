@@ -37,7 +37,7 @@ def check(name, ok, detail=""):
 
 
 # ------------------------------------------------------------------ version, settings, i18n
-check("version is 1.5.0", config.VERSION == "1.5.0", config.VERSION)
+check("version is 1.5.1", config.VERSION == "1.5.1", config.VERSION)
 for cat in ("change", "event", "lightning", "space"):
     check(f"alert category {cat} exists",
           cat in config.NOTIFY_CATEGORIES and cat in config.NOTIFY_LABELS
@@ -63,6 +63,10 @@ for code, _name in i18n.LANGUAGES:
     bad = [k for k in en if placeholders(en[k]) != placeholders(table.get(k, ""))]
     check(f"i18n {code} has all keys and placeholders", not missing and not bad,
           (missing[:3], bad[:3]))
+from weather_monitor.utils import fmt_temp_delta  # noqa: E402
+check("temperature differences scale without the +32 offset",
+      fmt_temp_delta(2.0, "f") == "4" and fmt_temp_delta(2.0, "c") == "2"
+      and fmt_temp_delta(2.0, "f", 1) == "3.6")
 check("new labels are translated",
       i18n._STRINGS["de"]["settings.phone_view"] == "Handy-Ansicht"
       and i18n._STRINGS["fr"]["hazard.title"] != en["hazard.title"]
@@ -495,6 +499,104 @@ try:
               dash is not None and hasattr(dash, "hazard") and hasattr(dash, "station_strip"))
         hazard = getattr(dash, "hazard", None)
 
+        def hero_layout(widget):
+            if widget is None:
+                return [], False, [], 0, 0
+            lines = []
+            for item in widget.find_withtag("txt"):
+                text = widget.itemcget(item, "text")
+                bbox = widget.bbox(item)
+                if text and bbox:
+                    lines.append((text, tuple(bbox)))
+            width, height = widget.winfo_width(), widget.winfo_height()
+            inside = bool(lines) and all(b[0] >= 0 and b[1] >= 0 and b[2] <= width
+                                         and b[3] <= height for _t, b in lines)
+            overlaps = []
+            for i in range(len(lines)):
+                for j in range(i + 1, len(lines)):
+                    a, b = lines[i][1], lines[j][1]
+                    if a[0] < b[2] and b[0] < a[2] and a[1] < b[3] and b[1] < a[3]:
+                        overlaps.append((lines[i][0], lines[j][0]))
+            return lines, inside, overlaps, width, height
+
+        def hero_clear_of_art(widget, lines):
+            if widget is None:
+                return False
+            w = widget.winfo_width()
+            art_x = w - int(min(290, w * 0.38)) - 12
+            return all(b[2] <= art_x for t, b in lines if not t.startswith("Updated"))
+
+        # Hero layout with snow, rain and yesterday lines at 100% text size.
+        hero_weather = make_weather(day, high=6, low=-3, rain=0, prob=0, gust=55)
+        hero_weather["current"].update({"temp": -1.0, "feels": -4.0, "code": 3, "is_day": True,
+                                        "yesterday_temp": 1.0, "humidity": 80, "wind": 20.0,
+                                        "wind_dir": 180, "pressure": 1020, "dew_point": -3.0})
+        hero_weather["hourly"]["snow"] = [0.14 if 18 <= i < 24 else 0.0 for i in range(24)]
+        hero_weather["daily"]["snow_sum"] = [0.8]
+        saved_weather, saved_update = app.weather, app.last_update
+        app.weather, app.last_update = hero_weather, time.time() - 125
+        app.go_to("dashboard", animate=False)
+        for _ in range(6):
+            app.update_idletasks()
+            app.update()
+            time.sleep(0.02)
+        hero = getattr(dash, "hero", None) if dash is not None else None
+        if hero is not None:
+            hero.update_idletasks()
+        hero_lines, hero_inside, hero_overlaps, hero_w, hero_h = hero_layout(hero)
+        hero_joined = " | ".join(t for t, _b in hero_lines)
+        hero_clear = hero_clear_of_art(hero, hero_lines)
+        check("dashboard hero keeps all lines inside and apart",
+              hero_inside and not hero_overlaps and hero_clear and "Snow next 24 h" in hero_joined
+              and "than yesterday" in hero_joined and hero_h >= 250,
+              {"size": (hero_w, hero_h), "overlaps": hero_overlaps, "clear": hero_clear,
+               "lines": hero_lines})
+        check("hero yesterday line shows the correct Fahrenheit difference",
+              hero is not None
+              and hero._yesterday_note({"temp": 10.0, "yesterday_temp": 12.0}, "f")
+              == "4° colder than yesterday",
+              hero._yesterday_note({"temp": 10.0, "yesterday_temp": 12.0}, "f") if hero else "")
+        # The art loop must keep running after refresh starts the temperature tween.
+        t_before = getattr(getattr(hero, "state", None), "t", 0.0)
+        coords_before = [hero.coords(i) for i in hero.find_withtag("scene")] if hero is not None else []
+        end = time.time() + 0.75
+        while time.time() < end:
+            app.update_idletasks()
+            app.update()
+            time.sleep(0.015)
+        t_after = getattr(getattr(hero, "state", None), "t", 0.0)
+        coords_after = [hero.coords(i) for i in hero.find_withtag("scene")] if hero is not None else []
+        check("dashboard weather art keeps animating after refresh",
+              t_after > t_before + 0.25 and bool(coords_before) and coords_before != coords_after,
+              (round(t_before, 2), round(t_after, 2), len(coords_before)))
+        # A narrower number must not cover the unit label during the tween.
+        app.settings.set("units.temp", "c")
+        hero_weather["current"]["temp"] = 10.0
+        dash.refresh_data()
+        end = time.time() + 0.85
+        while time.time() < end:
+            app.update_idletasks()
+            app.update()
+            time.sleep(0.015)
+        hero_weather["current"]["temp"] = 9.0
+        dash.refresh_data()
+        tween_overlap = 0
+        tween_values = set()
+        end = time.time() + 0.85
+        while time.time() < end:
+            app.update_idletasks()
+            app.update()
+            time.sleep(0.015)
+            tb, ub = hero.bbox("temp"), hero.bbox("unit")
+            if tb and ub:
+                tween_overlap = max(tween_overlap, tb[2] - ub[0])
+            tween_values.add(hero.itemcget("temp", "text"))
+        check("dashboard temperature tween keeps the unit label clear",
+              tween_overlap <= 0 and {"10", "9"} <= tween_values,
+              (tween_overlap, sorted(tween_values)))
+        app.weather, app.last_update = saved_weather, saved_update
+        dash.refresh_data()
+
         def legend_texts(widget):
             out = []
             try:
@@ -685,6 +787,28 @@ try:
         app.settings.set("phone_view", {"enabled": False, "port": 9231})
         app._sync_phone_view()
         check("app stops the phone server", app.phone_server is None)
+
+        # Hero layout and animation still fit at 150% text size.
+        app.weather, app.last_update = hero_weather, time.time() - 125
+        app.set_text_scale(1.5)
+        app.go_to("dashboard", animate=False)
+        for _ in range(8):
+            app.update_idletasks()
+            app.update()
+            time.sleep(0.02)
+        dash_big = app.pages.get("dashboard")
+        big_hero = getattr(dash_big, "hero", None) if dash_big is not None else None
+        if big_hero is not None:
+            big_hero.update_idletasks()
+        big_lines, big_inside, big_overlaps, big_w, big_h = hero_layout(big_hero)
+        big_joined = " | ".join(t for t, _b in big_lines)
+        big_clear = hero_clear_of_art(big_hero, big_lines)
+        check("dashboard hero fits at 150% text scale",
+              big_inside and not big_overlaps and big_clear and "Snow next 24 h" in big_joined
+              and "than yesterday" in big_joined and big_h > 250,
+              {"size": (big_w, big_h), "overlaps": big_overlaps, "clear": big_clear,
+               "lines": big_lines})
+        app.set_text_scale(1.0)
 except Exception as exc:
     failures.append(f"UI smoke: {exc}")
     print("FAIL UI smoke:", repr(exc))

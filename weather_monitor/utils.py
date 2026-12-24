@@ -83,6 +83,14 @@ def fmt_temp(value_c, unit="c", digits=0, with_unit=False) -> str:
     return txt
 
 
+def fmt_temp_delta(delta_c, unit="c", digits=0) -> str:
+    """Format a temperature difference. It scales but adds no offset."""
+    if delta_c is None:
+        return "--"
+    v = delta_c * 9 / 5 if unit == "f" else delta_c
+    return f"{v:.{digits}f}"
+
+
 def temp_unit_label(unit="c") -> str:
     return "°F" if unit == "f" else "°C"
 

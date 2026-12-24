@@ -19,6 +19,8 @@ No account. No API key. No payment. No tracking.
 
 ## What is new
 
+**1.5.1:** the Dashboard hero card grows to fit every line, so the place, temperature, snow note and yesterday line no longer overlap or get cut off; the weather illustration now keeps animating after each refresh; and Fahrenheit temperature differences no longer add 32°F.
+
 **1.5.0:** a new **Outdoors** page with snow, river, tide, cyclone, wildfire smoke, garden, solar and indoor comfort cards; snow reports plus snow, ice, blizzard, snow squall and blowing snow alerts; repeat reminders for severe and extreme alerts until acknowledged; warning update, cancel and all-clear recap notices; a map pin place picker; MET Norway as a backup weather source; thunderstorm asthma alerts; a hazard timeline legend table on the Dashboard that explains the color levels and limits in each row; and new notification switches in Settings.
 
 **1.4 and 1.3:**
@@ -334,7 +336,7 @@ libraries. Without network access, the build still works but the exe is larger.
 To sign the exe with a certificate, see
 [Code signing](#code-signing).
 
-Pushing a version tag such as `v1.5.0` starts
+Pushing a version tag such as `v1.5.1` starts
 `.github/workflows/release.yml`. The workflow checks that the tag matches
 `config.VERSION` and `build/version_info.txt`, runs the offline checks, builds
 the exe, `SHA256SUMS.txt` and a screenshots zip, checks the exe version and

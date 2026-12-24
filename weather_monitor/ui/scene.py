@@ -16,12 +16,14 @@ class SceneState:
         self.t = 0.0
         self.flash = 0.0
         self.kind = None
+        self._size = None
         self.particles = []
 
     def ensure(self, kind, w, h):
-        if kind == self.kind and self.particles:
+        if kind == self.kind and self._size == (w, h):
             return
         self.kind = kind
+        self._size = (w, h)
         rnd = random.Random(11)
         count = {"rain": 24, "showers": 18, "storm": 22, "snow": 20}.get(kind, 0)
         self.particles = [{
@@ -42,32 +44,39 @@ def draw_scene(c, x0, y0, w, h, kind, is_day, state: SceneState, dt=0.04,
     """Paint an animated weather illustration inside a box."""
     if w < 30 or h < 30:
         return
+    dt = clamp(float(dt or 0.0), 0.0, 0.09)
     state.t += dt
     c.delete(tags)
     state.ensure(kind, w, h)
+    t = state.t
     cx, cy = x0 + w * 0.5, y0 + h * 0.54
     scale = min(1.15, h / 150.0)
 
     if kind in ("clear", "mostly_clear", "partly"):
         if is_day:
             sx, sy = cx + 12 * scale, cy - 22 * scale
+            sun = 1.0 + 0.045 * math.sin(t * 1.7)
             for i in range(8):
-                a = state.t * 0.25 + i * math.pi / 4
-                c.create_line(sx + math.cos(a) * 36 * scale, sy + math.sin(a) * 36 * scale,
-                              sx + math.cos(a) * 48 * scale, sy + math.sin(a) * 48 * scale,
+                a = t * 0.35 + i * math.pi / 4
+                inner = 36 * scale * sun
+                outer = 49 * scale * sun
+                c.create_line(sx + math.cos(a) * inner, sy + math.sin(a) * inner,
+                              sx + math.cos(a) * outer, sy + math.sin(a) * outer,
                               fill="#F6C453", width=2, capstyle="round", tags=tags)
-            c.create_oval(sx - 30 * scale, sy - 30 * scale, sx + 30 * scale, sy + 30 * scale,
+            c.create_oval(sx - 30 * scale * sun, sy - 30 * scale * sun,
+                          sx + 30 * scale * sun, sy + 30 * scale * sun,
                           fill="#F9D67A", outline="", tags=tags)
-            c.create_oval(sx - 22 * scale, sy - 22 * scale, sx + 22 * scale, sy + 22 * scale,
+            c.create_oval(sx - 22 * scale * sun, sy - 22 * scale * sun,
+                          sx + 22 * scale * sun, sy + 22 * scale * sun,
                           fill="#FFDD93", outline="", tags=tags)
         else:
-            mx, my = cx + 14 * scale, cy - 22 * scale
+            mx, my = cx + 14 * scale, cy - 22 * scale + math.sin(t * 0.7) * 1.6 * scale
             c.create_oval(mx - 26 * scale, my - 26 * scale, mx + 26 * scale, my + 26 * scale,
                           fill="#E8EEF9", outline="", tags=tags)
             c.create_oval(mx - 26 * scale + 14 * scale, my - 32 * scale, mx + 26 * scale + 14 * scale,
                           my + 20 * scale, fill=moon_bg, outline="", tags=tags)
             for i, (dx, dy) in enumerate(((-38, 14), (26, 30), (-14, -38))):
-                tw = 0.5 + 0.5 * math.sin(state.t * 2 + i)
+                tw = 0.5 + 0.5 * math.sin(t * 2 + i)
                 r = (1.4 + tw) * scale
                 c.create_oval(mx + dx * scale - r, my + dy * scale - r, mx + dx * scale + r,
                               my + dy * scale + r, fill=mix("#5A6C8C", "#FFFFFF", tw),
@@ -76,19 +85,55 @@ def draw_scene(c, x0, y0, w, h, kind, is_day, state: SceneState, dt=0.04,
     cloud = "#D7E1F2" if is_day else "#8FA2C4"
     cloud2 = "#AFC0DA" if is_day else "#71839F"
     if kind in ("partly", "cloud", "rain", "showers", "storm", "snow", "fog"):
-        drift = math.sin(state.t * 0.5) * 4 * scale
         if kind == "fog":
-            _puff(c, cx + drift, cy - 10 * scale, scale, cloud2, tags)
-            for i in range(4):
-                y = cy + (2 + i * 12) * scale + math.sin(state.t * 0.8 + i) * 2
-                c.create_line(x0 + w * 0.12, y, x0 + w * 0.88, y, fill="#9AA9C2", width=1, tags=tags)
+            drift = math.sin(t * 0.7) * 9 * scale
+            bob = math.sin(t * 1.2) * 2 * scale
+            _puff(c, cx + drift, cy - 15 * scale + bob, scale, cloud2, tags)
+            for i in range(5):
+                phase = (t * (0.16 + i * 0.03) + i * 0.23) % 1.0
+                bx = x0 + w * 0.08 + phase * w * 0.56
+                by = cy + (-4 + i * 10) * scale + math.sin(t * 0.9 + i) * 2
+                length = w * 0.34 * (0.72 + 0.28 * math.sin(i + 1.3))
+                fade = math.sin(phase * math.pi)
+                if fade > 0.04:
+                    c.create_line(bx, by, bx + length, by,
+                                  fill=mix(moon_bg, "#C7D3E6", 0.45 * fade),
+                                  width=2, capstyle="round", tags=tags)
         else:
-            _puff(c, cx - 20 * scale + drift, cy - 8 * scale, scale, cloud, tags)
-            _puff(c, cx + 22 * scale - drift * 0.6, cy + 10 * scale, scale * 0.7, cloud2, tags)
+            # Each cloud layer drifts at its own speed and bobs gently.
+            drift_a = math.sin(t * 0.85) * (13 if kind == "cloud" else 8) * scale
+            drift_b = math.cos(t * 0.65 + 0.5) * (11 if kind == "cloud" else 6) * scale
+            bob_a = math.sin(t * 1.2 + 0.4) * 2.6 * scale
+            bob_b = math.sin(t * 0.95 + 1.1) * 2.0 * scale
+            if kind in ("cloud", "partly"):
+                # Faint wind streaks pass behind the clouds, above and below.
+                for i, (dy, speed, offset) in enumerate(((-44, 0.14, 0.05),
+                                                         (42, 0.10, 0.45),
+                                                         (-34, 0.08, 0.78))):
+                    phase = (t * speed + offset + i * 0.17) % 1.0
+                    wx = x0 + w * 0.14 + phase * w * 0.58
+                    wy = cy + dy * scale + math.sin(t * 1.0 + i) * 1.5 * scale
+                    length = (24 + i * 9) * scale
+                    fade = math.sin(phase * math.pi)
+                    if fade > 0.05:
+                        c.create_line(wx, wy, wx + length, wy,
+                                      fill=mix(moon_bg, cloud2, 0.32 * fade),
+                                      width=2, capstyle="round", tags=tags)
+            if kind == "cloud":
+                far = math.sin(t * 0.5 + 1.0) * 16 * scale
+                _puff(c, cx - 52 * scale + far, cy - 18 * scale + bob_b * 0.5,
+                      scale * 0.55, mix(cloud2, cloud, 0.4), tags)
+                _puff(c, cx - 22 * scale + drift_a, cy - 6 * scale + bob_a, scale, cloud, tags)
+                _puff(c, cx + 28 * scale + drift_b, cy + 12 * scale + bob_b,
+                      scale * 0.72, cloud2, tags)
+            else:
+                _puff(c, cx - 20 * scale + drift_a, cy - 8 * scale + bob_a, scale, cloud, tags)
+                _puff(c, cx + 22 * scale + drift_b, cy + 10 * scale + bob_b,
+                      scale * 0.7, cloud2, tags)
 
     if kind in ("rain", "showers", "storm"):
         for p in state.particles:
-            p["y"] += (150 * p["s"] + 40) * 0.04
+            p["y"] += (150 * p["s"] + 40) * dt
             if p["y"] > h + 8:
                 p["y"] = -8
                 p["x"] = random.uniform(w * 0.1, w * 0.9)
@@ -97,24 +142,29 @@ def draw_scene(c, x0, y0, w, h, kind, is_day, state: SceneState, dt=0.04,
                           width=max(1, int(p["s"])), tags=tags)
     elif kind == "snow":
         for p in state.particles:
-            p["y"] += (26 * p["s"] + 8) * 0.04
-            p["x"] += math.sin(state.t * 1.2 + p["p"]) * 0.7
+            p["y"] += (34 * p["s"] + 10) * dt
+            p["x"] += math.sin(t * 1.3 + p["p"]) * 14 * dt
             if p["y"] > h + 6:
                 p["y"] = -6
                 p["x"] = random.uniform(w * 0.08, w * 0.92)
+            if p["x"] < 4:
+                p["x"] = 4
+            elif p["x"] > w - 4:
+                p["x"] = w - 4
             r = 1.4 * p["s"] + 0.6
             c.create_oval(x0 + p["x"] - r, y0 + p["y"] - r, x0 + p["x"] + r,
                           y0 + p["y"] + r, fill="#EAF2FF", outline="", tags=tags)
 
     if kind == "storm":
-        if random.random() < 0.03:
+        if random.random() < 0.75 * max(dt, 0.016):
             state.flash = 1.0
         if state.flash > 0.02:
-            state.flash *= 0.84
-            c.create_line(cx + 8 * scale, cy - 12 * scale, cx - 4 * scale, cy + 14 * scale,
-                          cx + 10 * scale, cy + 10 * scale, cx, cy + 38 * scale,
-                          fill=mix("#FFF3B0", "#FFFFFF", state.flash), width=3,
-                          capstyle="round", tags=tags)
+            state.flash = max(0.0, state.flash - 3.2 * max(dt, 0.016))
+            if state.flash > 0.02:
+                c.create_line(cx + 8 * scale, cy - 12 * scale, cx - 4 * scale, cy + 14 * scale,
+                              cx + 10 * scale, cy + 10 * scale, cx, cy + 38 * scale,
+                              fill=mix("#FFF3B0", "#FFFFFF", state.flash), width=3,
+                              capstyle="round", tags=tags)
 
 
 class WeatherScene(tk.Canvas):
@@ -127,7 +177,7 @@ class WeatherScene(tk.Canvas):
         self.kind = "partly"
         self.is_day = True
         self._anim = Anim(self)
-        self._anim.repeat(45, self._tick)
+        self._anim.repeat(33, self._tick)
 
     def set_weather(self, code, is_day=True):
         self.kind = theme.condition_kind(code or 0)
